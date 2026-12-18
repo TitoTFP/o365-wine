@@ -1,0 +1,51 @@
+diff --git a/dlls/kernel32/file.c b/dlls/kernel32/file.c
+index 40a4d38..258c070 100644
+--- a/dlls/kernel32/file.c
++++ b/dlls/kernel32/file.c
+@@ -544,3 +544,31 @@ error:  /* We get here if there was an error opening the file */
+     WARN("(%s): return = HFILE_ERROR error= %d\n", name,ofs->nErrCode );
+     return HFILE_ERROR;
+ }
++
++/***********************************************************************
++ *           SetFileShortNameW   (KERNEL32.@)
++ */
++BOOL WINAPI SetFileShortNameW( HANDLE file, LPCWSTR name )
++{
++    FIXME("(%p, %s): stub\n", file, debugstr_w(name));
++    if (file == INVALID_HANDLE_VALUE || !name)
++    {
++        SetLastError( ERROR_INVALID_PARAMETER );
++        return FALSE;
++    }
++    return TRUE;
++}
++
++/***********************************************************************
++ *           SetFileShortNameA   (KERNEL32.@)
++ */
++BOOL WINAPI SetFileShortNameA( HANDLE file, LPCSTR name )
++{
++    FIXME("(%p, %s): stub\n", file, debugstr_a(name));
++    if (file == INVALID_HANDLE_VALUE || !name)
++    {
++        SetLastError( ERROR_INVALID_PARAMETER );
++        return FALSE;
++    }
++    return TRUE;
++}
+diff --git a/dlls/kernel32/kernel32.spec b/dlls/kernel32/kernel32.spec
+index 4705654..46f255f 100644
+--- a/dlls/kernel32/kernel32.spec
++++ b/dlls/kernel32/kernel32.spec
+@@ -1449,8 +1449,8 @@
+ # @ stub SetFileIoOverlappedRange
+ @ stdcall -import SetFilePointer(long long ptr long)
+ @ stdcall -import SetFilePointerEx(long int64 ptr long)
+-# @ stub SetFileShortNameA
+-# @ stub SetFileShortNameW
++@ stdcall SetFileShortNameA(long str)
++@ stdcall SetFileShortNameW(long wstr)
+ @ stdcall -import SetFileTime(long ptr ptr ptr)
+ @ stdcall -import SetFileValidData(ptr int64)
+ @ stdcall SetFirmwareEnvironmentVariableA(str str ptr long)

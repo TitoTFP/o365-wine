@@ -65,6 +65,26 @@ class TestRunners(unittest.TestCase):
         self.assertIsNotNone(selected)
         self.assertEqual(selected.name, "wine-10.20-wow64")
 
+        o365_patched = WineRunner(
+            name="wine-12.0-rc2-o365-wow64",
+            kind="managed",
+            bin_dir=Path("/opt/runners/wine-12.0-rc2-o365-wow64/bin"),
+            wine_bin=Path("/opt/runners/wine-12.0-rc2-o365-wow64/bin/wine"),
+            version_raw="wine-12.0-rc2",
+            version_tuple=(12, 0),
+        )
+        stock_12 = WineRunner(
+            name="wine-12.0-rc2-amd64-wow64",
+            kind="managed",
+            bin_dir=Path("/opt/runners/wine-12.0-rc2-amd64-wow64/bin"),
+            wine_bin=Path("/opt/runners/wine-12.0-rc2-amd64-wow64/bin/wine"),
+            version_raw="wine-12.0-rc2",
+            version_tuple=(12, 0),
+        )
+        selected_patched = select_runner(cfg, runners=[stock_12, o365_patched])
+        self.assertIsNotNone(selected_patched)
+        self.assertEqual(selected_patched.name, "wine-12.0-rc2-o365-wow64")
+
         explicit = select_runner(cfg, override="system-wine", runners=[old_sys, modern_managed])
         self.assertEqual(explicit.name, "system-wine")
 

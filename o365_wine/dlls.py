@@ -71,8 +71,21 @@ def find_installed_apps(prefix_path: Path) -> Dict[str, Path]:
     return installed
 
 
+def find_office_riched20(prefix_path: Path) -> Optional[Path]:
+    """Locate Office 365's bundled native RICHED20.DLL inside the Click-to-Run VFS."""
+    for pf in _program_files_dirs(prefix_path):
+        for rel in (
+            Path("Microsoft Office/root/vfs/ProgramFilesCommonX64/Microsoft Shared/Office16/RICHED20.DLL"),
+            Path("Microsoft Office/root/vfs/ProgramFilesCommonX86/Microsoft Shared/Office16/RICHED20.DLL"),
+        ):
+            candidate = pf / rel
+            if candidate.is_file():
+                return candidate
+    return None
+
+
 def sync_click_to_run_dlls(prefix_path: Path) -> DllSyncResult:
-    """Copy Click-to-Run DLLs next to Office16 binaries to prevent Wine startup failures."""
+    """Copy Click-to-Run DLLs (and bundled RICHED20.DLL) next to Office16 binaries."""
     src_dir = find_click_to_run_dir(prefix_path)
     dst_dir = find_office16_dir(prefix_path)
 
@@ -100,6 +113,15 @@ def sync_click_to_run_dlls(prefix_path: Path) -> DllSyncResult:
             continue
         shutil.copy2(src, dst)
         copied.append(dll)
+
+    riched_src = find_office_riched20(prefix_path)
+    if riched_src is not None:
+        riched_dst = dst_dir / "RICHED20.DLL"
+        if riched_dst.is_file() and filecmp.cmp(riched_src, riched_dst, shallow=False):
+            unchanged.append("RICHED20.DLL")
+        else:
+            shutil.copy2(riched_src, riched_dst)
+            copied.append("RICHED20.DLL")
 
     return DllSyncResult(
         source_dir=src_dir,

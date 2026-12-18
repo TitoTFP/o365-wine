@@ -6,9 +6,9 @@ Layer kompatibilitas berbasis Wine untuk menjalankan **Microsoft Office 365** (W
 
 Stock Wine biasanya gagal saat menginstal atau menjalankan Microsoft 365 Click-to-Run karena masalah versi Wine, Direct2D, lisensi Windows SPP, DLL Click-to-Run yang tidak ditemukan, dan path file Linux. `o365-wine` mengotomatiskan seluruh layer kompatibilitasnya:
 
-- **Runner Manager**: Mendeteksi WineHQ, GE-Proton, dan Bottles/Soda, atau mengunduh runner **Wine WoW64 / Staging / GE-Proton** modern secara otomatis (penting untuk distro dengan Wine lama seperti Ubuntu 22.04).
-- **Isolated Prefix + Registry Patches**: Membuat prefix Windows 10 terisolasi dengan patch Direct2D (`max_version_factory=0`), disable hardware acceleration, override DLL (`riched20`, `msxml6`, `gdiplus`, VC++ runtime), font smoothing + fallback metrik (`Calibri -> Carlito`, `Cambria -> Caladea`), dan mode lisensi **vNext token** (agar aktivasi memakai login akun Microsoft 365, bukan Windows SPP).
-- **Winetricks Orchestration**: Otomatis menjalankan `corefonts`, `msxml6`, `riched20`, `gdiplus`, serta opsi `webview2` untuk login OAuth/2FA.
+- **Runner Manager + Patched Wine 12 (`wine-o365`)**: Mendeteksi WineHQ, GE-Proton, dan Bottles/Soda, serta menyediakan runner **Wine 12 WoW64 ber-patch khusus Office 365** (`patches/wine-12.0-rc2/` + `scripts/build-patched-wine.sh`) yang memperbaiki 8 blocker utama di stock Wine 12 (`d2d1` SVG startup crash, `user32!CalculatePopupWindowPosition`, `combase!CoRegisterActivationFilter`, `kernel32!SetFileShortName`, `sppc` licensing queries, `kernelbase` App-V locale stack overflow, `crypt32` root-store semaphore deadlock, dan `ieframe` `SID_STopLevelBrowser`/`IShellBrowser` untuk Microsoft Sign-In).
+- **Isolated Prefix + Registry Patches + Wine Gecko**: Membuat prefix Windows 10 terisolasi dengan disable hardware acceleration, override DLL (`riched20`, `msxml6`, `gdiplus`, VC++ runtime), Wine Gecko x86/x86_64 + registrasi `mshtml.dll`, disable WAM & OneAuth broker (`DisableAADWAM`, `DisableMSAWAM`, `TestGate.DisableBrokerForOneAuth`) agar Microsoft 365 Sign-In berjalan melalui embedded browser, font smoothing + fallback metrik (`Calibri -> Carlito`, `Cambria -> Caladea`), dan mode lisensi **vNext token**.
+- **Winetricks Orchestration**: Otomatis menjalankan `corefonts`, `msxml6`, `gdiplus`, serta menyalin `RICHED20.DLL` bawaan Office Click-to-Run (menghindari mirror `web.archive.org` yang sering timeout).
 - **Office Deployment Tool (ODT)**: Mengunduh ODT resmi dari Microsoft, menghasilkan `configuration.xml`, dan menjalankan instalasi Click-to-Run dua tahap (download + configure) dengan cache yang bisa dilanjutkan.
 - **Click-to-Run DLL Shim**: Otomatis menyalin `AppvIsvSubsystems*.dll`, `AppvIsvStream*.dll`, dan `C2R*.dll` ke folder `Office16` agar aplikasi Office tidak crash saat startup.
 - **Integrasi Desktop Linux**: Translasi path Linux ke Wine (`o365-wine word ~/dokumen.docx`), pembuatan `.desktop` launcher + ikon SVG, perintah cepat (`o365-word`, `o365-excel`, `o365-powerpoint`, `o365-onenote`), dan asosiasi MIME opsional.
@@ -46,8 +46,10 @@ cd o365-wine
 # 1. Cek kesiapan sistem
 o365-wine doctor
 
-# 2. Pasang runner Wine WoW64 modern (jika sistem belum punya Wine >= 9.0 / GE-Proton / Soda)
-o365-wine runner install wine-wow64
+# 2. Pasang runner Wine 12 WoW64 ber-patch Office 365 (disarankan)
+o365-wine runner install wine-o365
+# Atau build sendiri dari source + patch di repo ini:
+#   ./scripts/build-patched-wine.sh
 
 # 3. Instal Microsoft 365 (unduh via Office Deployment Tool + patch kompatibilitas + shortcut desktop)
 o365-wine install
@@ -71,7 +73,7 @@ Atau langsung dari menu aplikasi Linux (GNOME / KDE) dan perintah cepat `o365-wo
 | `o365-wine doctor` | Diagnostik sistem, runner, library, disk, dan status prefix |
 | `o365-wine status` | Ringkasan prefix, runner aktif, aplikasi terpasang, dan patch registry |
 | `o365-wine runner list` | Daftar semua runner Wine/GE-Proton/Soda yang terdeteksi |
-| `o365-wine runner install [wine-wow64\|wine-staging\|ge-proton]` | Unduh runner Wine modern |
+| `o365-wine runner install [wine-o365\|wine-wow64\|wine-staging\|ge-proton]` | Unduh runner Wine (default: `wine-o365` ber-patch) |
 | `o365-wine runner use <nama\|path>` | Pilih runner aktif |
 | `o365-wine init` | Inisialisasi prefix, patch registry, dan winetricks saja |
 | `o365-wine install [opsi]` | Instalasi penuh Microsoft 365 |

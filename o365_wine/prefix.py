@@ -20,6 +20,8 @@ from .runners import WineRunner, build_wine_env
 WINETRICKS_RAW_URL = (
     "https://raw.githubusercontent.com/Winetricks/winetricks/master/src/winetricks"
 )
+WINE_GECKO_VERSION = "2.47.4"
+WINE_GECKO_BASE_URL = f"https://dl.winehq.org/wine/wine-gecko/{WINE_GECKO_VERSION}"
 
 
 def resolve_winetricks(cache_dir: Path, auto_download: bool = True) -> Optional[Path]:
@@ -86,11 +88,57 @@ def run_winetricks(
     return failed
 
 
+def install_wine_gecko(cfg: Config, runner: WineRunner) -> bool:
+    """Download and install Wine Gecko (mshtml) so Microsoft 365 OAuth sign-in renders."""
+    gecko_dir = cfg.cache_dir / "gecko"
+    gecko_dir.mkdir(parents=True, exist_ok=True)
+    env = build_wine_env(cfg, runner)
+
+    msis = [f"wine-gecko-{WINE_GECKO_VERSION}-x86_64.msi", f"wine-gecko-{WINE_GECKO_VERSION}-x86.msi"]
+    if cfg.arch == "win32" and not runner.is_wow64:
+        msis = [f"wine-gecko-{WINE_GECKO_VERSION}-x86.msi"]
+
+    for msi_name in msis:
+        msi_path = gecko_dir / msi_name
+        if not msi_path.is_file():
+            url = f"{WINE_GECKO_BASE_URL}/{msi_name}"
+            print(f"Downloading {msi_name} from {url} ...")
+            part_path = gecko_dir / f"{msi_name}.part"
+            req = urllib.request.Request(url, headers={"User-Agent": f"o365-wine/{__version__}"})
+            try:
+                with urllib.request.urlopen(req, timeout=180) as resp, open(part_path, "wb") as out:
+                    shutil.copyfileobj(resp, out)
+                part_path.replace(msi_path)
+            except BaseException:
+                part_path.unlink(missing_ok=True)
+                raise
+
+        print(f"Installing {msi_name} into prefix ...")
+        subprocess.run(
+            [str(runner.wine_bin), "msiexec", "/i", str(msi_path), "/qn"],
+            env=env,
+            check=True,
+        )
+
+    # Register mshtml.dll so ieframe/urlmon resolves text/html for Microsoft Sign-In
+    subprocess.run([str(runner.wine_bin), "regsvr32", "/s", "mshtml.dll"], env=env, check=False)
+    if cfg.arch == "win64" or runner.is_wow64:
+        subprocess.run(
+            [str(runner.wine_bin), "C:\\windows\\syswow64\\regsvr32.exe", "/s", "mshtml.dll"],
+            env=env,
+            check=False,
+        )
+    if runner.wineserver_bin:
+        subprocess.run([str(runner.wineserver_bin), "-w"], env=env, check=False)
+    return True
+
+
 def write_prefix_state(
     cfg: Config,
     runner: WineRunner,
     winetricks_applied: Optional[bool] = None,
     webview2_installed: Optional[bool] = None,
+    gecko_installed: Optional[bool] = None,
 ) -> Path:
     existing = read_prefix_state(cfg.prefix_path) or {}
     state_file = cfg.prefix_path / ".o365-wine-state.json"
@@ -110,6 +158,11 @@ def write_prefix_state(
             webview2_installed
             if webview2_installed is not None
             else bool(existing.get("webview2_installed", False))
+        ),
+        "gecko_installed": (
+            gecko_installed
+            if gecko_installed is not None
+            else bool(existing.get("gecko_installed", False))
         ),
         "updated_at": datetime.now(timezone.utc).isoformat(),
     }
@@ -166,6 +219,13 @@ def init_prefix(
     print("Applying Office 365 compatibility registry patches ...")
     apply_registry_patches(cfg, runner)
 
+    gecko_ok = False
+    if cfg.install_gecko:
+        try:
+            gecko_ok = install_wine_gecko(cfg, runner)
+        except Exception as exc:
+            print(f"Warning: Wine Gecko installation failed ({exc}); Microsoft sign-in may require manual Gecko install.")
+
     winetricks_ok = False
     webview2_ok = False
     if not skip_winetricks:
@@ -183,6 +243,7 @@ def init_prefix(
         runner,
         winetricks_applied=winetricks_ok,
         webview2_installed=webview2_ok,
+        gecko_installed=gecko_ok,
     )
     return cfg.prefix_path
 

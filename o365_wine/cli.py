@@ -35,7 +35,7 @@ def _require_runner(cfg: Config, override: Optional[str] = None):
         print(
             "Error: No Wine runner found.\n"
             "Install a modern managed runner automatically with:\n"
-            "  o365-wine runner install wine-wow64\n"
+            "  o365-wine runner install wine-o365\n"
             "or install WineHQ (>= 9.0) via your Linux distribution.",
             file=sys.stderr,
         )
@@ -43,7 +43,7 @@ def _require_runner(cfg: Config, override: Optional[str] = None):
     if not runner.is_modern:
         print(
             f"Warning: Selected runner '{runner.name}' ({runner.version_raw}) is older than Wine 9.0.\n"
-            "Office 365 may fail to install or sign in. Recommended: `o365-wine runner install wine-wow64`.",
+            "Office 365 may fail to install or sign in. Recommended: `o365-wine runner install wine-o365`.",
             file=sys.stderr,
         )
     return runner
@@ -330,9 +330,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_rinst.add_argument(
         "source",
         nargs="?",
-        default="wine-wow64",
+        default="wine-o365",
         choices=list(RUNNER_SOURCES.keys()),
-        help="Runner build to download (default: wine-wow64)",
+        help="Runner build to download (default: wine-o365)",
     )
     p_ruse = r_sub.add_parser("use", help="Select a detected runner or custom path")
     p_ruse.add_argument("name", help="Runner name or path to wine binary/directory")

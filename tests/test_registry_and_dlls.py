@@ -22,13 +22,20 @@ class TestRegistryAndDlls(unittest.TestCase):
         reg = generate_compat_registry(cfg)
         self.assertIn("Windows Registry Editor Version 5.00", reg)
         self.assertIn('"Version"="win10"', reg)
-        self.assertIn('"max_version_factory"=dword:00000000', reg)
+        self.assertNotIn('"max_version_factory"=dword:00000000', reg)
         self.assertIn('"MaxVersionGL"=dword:00030002', reg)
         self.assertIn('"riched20"="native,builtin"', reg)
         self.assertIn('"O365HomePremRetail"=dword:00000002', reg)
         self.assertIn('"SharedComputerLicensing"="1"', reg)
         self.assertIn('"DisableHardwareAcceleration"=dword:00000001', reg)
+        self.assertIn('"DisableAADWAM"=dword:00000001', reg)
+        self.assertIn('"DisableMSAWAM"=dword:00000001', reg)
+        self.assertIn('"TestGate.DisableBrokerForOneAuth"="true"', reg)
+        self.assertIn('"CG.EnableOneAuthChangeGates"="true"', reg)
         self.assertIn('"Calibri"="Carlito"', reg)
+
+        cfg_d2d = Config(disable_direct2d=True)
+        self.assertIn('"max_version_factory"=dword:00000000', generate_compat_registry(cfg_d2d))
 
     def test_write_and_inspect_registry(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

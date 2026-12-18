@@ -62,6 +62,31 @@ def generate_compat_registry(cfg: Config) -> str:
             ]
         )
 
+    if cfg.disable_wam:
+        lines.extend(
+            [
+                "; Route Microsoft 365 sign-in through embedded browser instead of missing Windows WAM",
+                "[HKEY_CURRENT_USER\\Software\\Microsoft\\Office\\16.0\\Common\\Identity]",
+                '"DisableAADWAM"=dword:00000001',
+                '"DisableMSAWAM"=dword:00000001',
+                '"DisableADALatopWAMOverride"=dword:00000001',
+                '"EnableADAL"=dword:00000001',
+                "",
+                "; Disable OneAuth WAM broker via ExternalFeatureOverrides so Office 365 uses embedded browser OAuth",
+            ]
+        )
+        for app in ("all", "excel", "word", "powerpoint", "onenote"):
+            lines.extend(
+                [
+                    f"[HKEY_CURRENT_USER\\Software\\Microsoft\\Office\\16.0\\Common\\ExperimentConfigs\\ExternalFeatureOverrides\\{app}]",
+                    '"Microsoft.Office.Identity.TestGate.DisableBrokerForOneAuth"="true"',
+                    '"Microsoft.Office.Identity.CG.EnableOneAuthChangeGates"="true"',
+                    '"TestGate.DisableBrokerForOneAuth"="true"',
+                    '"CG.EnableOneAuthChangeGates"="true"',
+                    "",
+                ]
+            )
+
     # Token-based vNext licensing (avoids broken Windows SPP activation under Wine)
     lines.extend(
         [
@@ -137,7 +162,8 @@ def inspect_registry_patches(prefix_path: Path) -> Dict[str, bool]:
     user_reg = prefix_path / "user.reg"
     if not user_reg.is_file():
         return {
-            "direct2d": False,
+            "wam_disabled": False,
+            "oneauth_broker_disabled": False,
             "dll_overrides": False,
             "vnext_licensing": False,
             "hw_accel_disabled": False,
@@ -146,7 +172,8 @@ def inspect_registry_patches(prefix_path: Path) -> Dict[str, bool]:
 
     content = user_reg.read_text(encoding="utf-8", errors="ignore")
     return {
-        "direct2d": "max_version_factory" in content,
+        "wam_disabled": "DisableAADWAM" in content and "DisableMSAWAM" in content,
+        "oneauth_broker_disabled": "DisableBrokerForOneAuth" in content,
         "dll_overrides": '"riched20"="native,builtin"' in content,
         "vnext_licensing": "LicensingNext" in content,
         "hw_accel_disabled": "DisableHardwareAcceleration" in content,

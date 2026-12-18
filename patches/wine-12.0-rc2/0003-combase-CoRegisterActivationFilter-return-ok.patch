@@ -1,0 +1,16 @@
+diff --git a/dlls/combase/combase.c b/dlls/combase/combase.c
+index 94e256f..870f48d 100644
+--- a/dlls/combase/combase.c
++++ b/dlls/combase/combase.c
+@@ -3564,7 +3564,10 @@ HRESULT WINAPI CoRegisterActivationFilter(IActivationFilter *filter)
+ {
+     FIXME("%p stub\n", filter);
+ 
+-    return E_NOTIMPL;
++    if (!filter)
++        return E_INVALIDARG;
++
++    return S_OK;
+ }
+ 
+ static void com_cleanup_tlsdata(void)
