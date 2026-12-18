@@ -15,7 +15,7 @@ from . import __version__
 from .config import Config
 from .dlls import DllSyncResult, sync_click_to_run_dlls
 from .registry import apply_registry_patches
-from .runners import WineRunner, build_wine_env
+from .runners import WineRunner, build_wine_env, wait_for_wineserver
 
 WINETRICKS_RAW_URL = (
     "https://raw.githubusercontent.com/Winetricks/winetricks/master/src/winetricks"
@@ -92,8 +92,7 @@ def run_winetricks(
                     f"Warning: winetricks verb '{verb}' exited with code {proc.returncode}; continuing."
                 )
                 failed.append(verb)
-    if runner.wineserver_bin:
-        subprocess.run([str(runner.wineserver_bin), "-w"], env=env, check=False)
+    wait_for_wineserver(runner, env)
     return failed
 
 
@@ -137,8 +136,7 @@ def install_wine_gecko(cfg: Config, runner: WineRunner) -> bool:
             env=env,
             check=False,
         )
-    if runner.wineserver_bin:
-        subprocess.run([str(runner.wineserver_bin), "-w"], env=env, check=False)
+    wait_for_wineserver(runner, env)
     return True
 
 
@@ -222,8 +220,7 @@ def init_prefix(
         else [str(runner.wine_bin), "wineboot", "--init"]
     )
     subprocess.run(boot_cmd, env=boot_env, check=True)
-    if runner.wineserver_bin:
-        subprocess.run([str(runner.wineserver_bin), "-w"], env=boot_env, check=False)
+    wait_for_wineserver(runner, boot_env)
 
     print("Applying Office 365 compatibility registry patches ...")
     apply_registry_patches(cfg, runner)
