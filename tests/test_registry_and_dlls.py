@@ -32,6 +32,7 @@ class TestRegistryAndDlls(unittest.TestCase):
         self.assertIn('"DisableMSAWAM"=dword:00000001', reg)
         self.assertIn('"TestGate.DisableBrokerForOneAuth"="true"', reg)
         self.assertIn('"CG.EnableOneAuthChangeGates"="true"', reg)
+        self.assertIn("DCACC5CDCA7A3DF4F90749455BED1516", reg)
         self.assertIn('"Calibri"="Carlito"', reg)
 
         cfg_d2d = Config(disable_direct2d=True)
@@ -44,8 +45,10 @@ class TestRegistryAndDlls(unittest.TestCase):
             reg_file = write_compat_registry(cfg)
             self.assertTrue(reg_file.is_file())
 
-            # Simulate Wine importing into user.reg
-            (prefix / "user.reg").write_text(reg_file.read_text(encoding="utf-8"), encoding="utf-8")
+            # Simulate Wine importing into user.reg and system.reg
+            reg_text = reg_file.read_text(encoding="utf-8")
+            (prefix / "user.reg").write_text(reg_text, encoding="utf-8")
+            (prefix / "system.reg").write_text(reg_text, encoding="utf-8")
             status = inspect_registry_patches(prefix)
             self.assertTrue(all(status.values()), f"Expected all patches active, got {status}")
 

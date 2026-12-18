@@ -110,8 +110,17 @@ def generate_compat_registry(cfg: Config) -> str:
             ]
         )
 
+    msptls_vfs = (
+        "C:\\\\Program Files (x86)\\\\Microsoft Office\\\\root\\\\vfs\\\\ProgramFilesCommonX86\\\\Microsoft Shared\\\\Office16\\\\MSPTLS.DLL"
+        if cfg.arch == "32"
+        else "C:\\\\Program Files\\\\Microsoft Office\\\\root\\\\vfs\\\\ProgramFilesCommonX64\\\\Microsoft Shared\\\\Office16\\\\MSPTLS.DLL"
+    )
     lines.extend(
         [
+            "; Register Office Click-to-Run MSPTLS.DLL MSI component so Word FLoadPTLS succeeds (avoids error 6)",
+            "[HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion\\Installer\\UserData\\S-1-5-18\\Components\\DCACC5CDCA7A3DF4F90749455BED1516]",
+            f'"00000000000000000000000000000000"="{msptls_vfs}"',
+            "",
             "; Suppress first-run opt-in dialogs that can stall under Wine",
             "[HKEY_CURRENT_USER\\Software\\Microsoft\\Office\\16.0\\Common\\General]",
             '"ShownFirstRunOptin"=dword:00000001',
@@ -158,8 +167,14 @@ def apply_registry_patches(cfg: Config, runner: WineRunner) -> Path:
 
 
 def inspect_registry_patches(prefix_path: Path) -> Dict[str, bool]:
-    """Check user.reg in a Wine prefix to verify which compatibility patches are present."""
+    """Check user.reg and system.reg in a Wine prefix to verify which compatibility patches are present."""
     user_reg = prefix_path / "user.reg"
+    system_reg = prefix_path / "system.reg"
+    sys_content = (
+        system_reg.read_text(encoding="utf-8", errors="ignore")
+        if system_reg.is_file()
+        else ""
+    )
     if not user_reg.is_file():
         return {
             "wam_disabled": False,
@@ -167,6 +182,7 @@ def inspect_registry_patches(prefix_path: Path) -> Dict[str, bool]:
             "dll_overrides": False,
             "vnext_licensing": False,
             "hw_accel_disabled": False,
+            "msptls_msi_registered": "DCACC5CDCA7A3DF4F90749455BED1516" in sys_content,
             "font_smoothing": False,
         }
 
@@ -177,5 +193,6 @@ def inspect_registry_patches(prefix_path: Path) -> Dict[str, bool]:
         "dll_overrides": '"riched20"="native,builtin"' in content,
         "vnext_licensing": "LicensingNext" in content,
         "hw_accel_disabled": "DisableHardwareAcceleration" in content,
+        "msptls_msi_registered": "DCACC5CDCA7A3DF4F90749455BED1516" in sys_content,
         "font_smoothing": "FontSmoothingType" in content,
     }

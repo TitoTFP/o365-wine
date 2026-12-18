@@ -68,8 +68,37 @@ def launch_app(
         )
 
     env = build_wine_env(cfg, runner)
+
+    # Excel's worksheet grid renders cleanly with DisableHardwareAcceleration=0 under Wine,
+    # whereas Word and PowerPoint render Ribbon + text crisply with DisableHardwareAcceleration=1.
+    if cfg.disable_hw_acceleration:
+        hw_val = "0" if key == "excel" else "1"
+        subprocess.run(
+            [
+                str(runner.wine_bin),
+                "reg",
+                "add",
+                r"HKCU\Software\Microsoft\Office\16.0\Common\Graphics",
+                "/v",
+                "DisableHardwareAcceleration",
+                "/t",
+                "REG_DWORD",
+                "/d",
+                hw_val,
+                "/f",
+            ],
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+
+    default_args: List[str] = []
+    if key == "word" and not any(a.lower() in ("/q", "/safe") for a in extra_args):
+        default_args.append("/q")
+
     translated_files = [linux_to_wine_path(f, runner=runner, env=env) for f in files]
-    cmd: List[str] = [str(runner.wine_bin), str(installed[key]), *extra_args, *translated_files]
+    cmd: List[str] = [str(runner.wine_bin), str(installed[key]), *default_args, *extra_args, *translated_files]
     proc = subprocess.run(cmd, env=env, check=False)
     return proc.returncode
 

@@ -123,6 +123,27 @@ def sync_click_to_run_dlls(prefix_path: Path) -> DllSyncResult:
             shutil.copy2(riched_src, riched_dst)
             copied.append("RICHED20.DLL")
 
+        sys32_dir = prefix_path / "drive_c" / "windows" / "system32"
+        if sys32_dir.is_dir():
+            sys32_riched = sys32_dir / "riched20.dll"
+            if not (sys32_riched.is_file() and filecmp.cmp(riched_src, sys32_riched, shallow=False)):
+                shutil.copy2(riched_src, sys32_riched)
+
+    # Mirror Click-to-Run VFS Common Files into C:\Program Files\Common Files\Microsoft Shared
+    for pf in _program_files_dirs(prefix_path):
+        vfs_common = pf / "Microsoft Office" / "root" / "vfs" / "ProgramFilesCommonX64" / "Microsoft Shared"
+        if not vfs_common.is_dir():
+            vfs_common = pf / "Microsoft Office" / "root" / "vfs" / "ProgramFilesCommonX86" / "Microsoft Shared"
+        if not vfs_common.is_dir():
+            continue
+        target_common = pf / "Common Files" / "Microsoft Shared"
+        target_common.mkdir(parents=True, exist_ok=True)
+        for sub in ("Office16", "THEMES16", "VBA", "TEXTCONV"):
+            src_sub = vfs_common / sub
+            dst_sub = target_common / sub
+            if src_sub.is_dir() and not dst_sub.exists() and not dst_sub.is_symlink():
+                dst_sub.symlink_to(src_sub)
+
     return DllSyncResult(
         source_dir=src_dir,
         target_dir=dst_dir,
