@@ -182,7 +182,7 @@ def install_office_odt(
             check=True,
         )
 
-    wait_for_wineserver(runner, env)
+    wait_for_wineserver(runner, env, kill_on_timeout=True)
 
     print("Applying post-install registry patches and Click-to-Run DLL shim ...")
     apply_registry_patches(cfg, runner)

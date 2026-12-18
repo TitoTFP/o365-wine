@@ -118,7 +118,7 @@ class TestRunners(unittest.TestCase):
         env_wow64 = build_wine_env(Config(prefix="/tmp/my-o365", arch="win32"), wow64_runner)
         self.assertEqual(env_wow64["WINEARCH"], "win64")
 
-    def test_wait_for_wineserver_kills_on_timeout(self) -> None:
+    def test_wait_for_wineserver_timeout_behavior(self) -> None:
         runner = WineRunner(
             name="wine-o365",
             kind="managed",
@@ -126,19 +126,33 @@ class TestRunners(unittest.TestCase):
             wine_bin=Path("/opt/wine/bin/wine"),
             wineserver_bin=Path("/opt/wine/bin/wineserver"),
         )
-        calls = []
+
+        # Default kill_on_timeout=False should not kill open apps in the prefix
+        default_calls = []
+
+        def fake_timeout_only(cmd, **kwargs):
+            default_calls.append(cmd)
+            raise subprocess.TimeoutExpired(cmd, kwargs.get("timeout", 15))
+
+        with patch("o365_wine.runners.subprocess.run", side_effect=fake_timeout_only):
+            wait_for_wineserver(runner, {"WINEPREFIX": "/tmp/p"}, timeout=5)
+
+        self.assertEqual(default_calls, [["/opt/wine/bin/wineserver", "-w"]])
+
+        # Explicit kill_on_timeout=True should tear down lingering services after install
+        kill_calls = []
 
         def fake_run(cmd, **kwargs):
-            calls.append(cmd)
-            if len(calls) == 1:
+            kill_calls.append(cmd)
+            if len(kill_calls) == 1:
                 raise subprocess.TimeoutExpired(cmd, kwargs.get("timeout", 15))
             return subprocess.CompletedProcess(cmd, 0)
 
         with patch("o365_wine.runners.subprocess.run", side_effect=fake_run):
-            wait_for_wineserver(runner, {"WINEPREFIX": "/tmp/p"}, timeout=5)
+            wait_for_wineserver(runner, {"WINEPREFIX": "/tmp/p"}, timeout=5, kill_on_timeout=True)
 
         self.assertEqual(
-            calls,
+            kill_calls,
             [
                 ["/opt/wine/bin/wineserver", "-w"],
                 ["/opt/wine/bin/wineserver", "-k"],

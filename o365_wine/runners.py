@@ -260,12 +260,14 @@ def wait_for_wineserver(
     runner: WineRunner,
     env: Dict[str, str],
     timeout: int = 15,
+    kill_on_timeout: bool = False,
 ) -> None:
-    """Wait for wineserver to exit, shutting down lingering background services on timeout.
+    """Wait for wineserver to exit without hanging indefinitely on background services.
 
     Office Click-to-Run registers a persistent background service (`OfficeClickToRun.exe /service`)
-    that keeps `wineserver -w` blocked indefinitely after installation or regedit. Falling back to
-    `wineserver -k` flushes registry changes and unblocks subsequent steps.
+    that keeps `wineserver -w` blocked indefinitely. By default this simply stops waiting after
+    `timeout` seconds so running Office apps (e.g. during `o365-wine repair`) are never killed;
+    set `kill_on_timeout=True` only when tearing down the prefix after installation.
     """
     if not runner.wineserver_bin:
         return
@@ -277,6 +279,8 @@ def wait_for_wineserver(
             timeout=timeout,
         )
     except subprocess.TimeoutExpired:
+        if not kill_on_timeout:
+            return
         try:
             subprocess.run(
                 [str(runner.wineserver_bin), "-k"],
