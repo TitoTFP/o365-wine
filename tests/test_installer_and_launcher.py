@@ -93,6 +93,50 @@ class TestInstallerAndLauncher(unittest.TestCase):
                 self.assertEqual(rc, 0)
                 self.assertEqual(run_mock.call_count, 1)
 
+    def test_launch_powerpoint_with_file_uses_warm_ipc_handoff(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            prefix = Path(tmp) / "prefix"
+            office_dir = prefix / "drive_c" / "Program Files" / "Microsoft Office" / "root" / "Office16"
+            office_dir.mkdir(parents=True)
+            (office_dir / "POWERPNT.EXE").write_bytes(b"MZ")
+            deck = Path(tmp) / "slides.pptx"
+            deck.write_bytes(b"PK")
+
+            cfg = Config(prefix=str(prefix), disable_hw_acceleration=True)
+            runner = WineRunner(
+                name="wine-12.0-rc2-o365-wow64",
+                kind="managed",
+                bin_dir=Path(tmp),
+                wine_bin=Path(tmp) / "wine",
+            )
+            fake_main = mock.Mock()
+            fake_main.wait.return_value = 0
+            fake_ipc = mock.Mock(returncode=0)
+
+            with (
+                mock.patch("o365_wine.launcher._is_powerpoint_running", return_value=False),
+                mock.patch("o365_wine.launcher._wait_for_powerpoint_main_window", return_value=True),
+                mock.patch("o365_wine.launcher.subprocess.Popen", return_value=fake_main) as popen_mock,
+                mock.patch("o365_wine.launcher.subprocess.run", return_value=fake_ipc) as run_mock,
+            ):
+                rc = launch_app(cfg, runner, "powerpoint", files=[str(deck)])
+                self.assertEqual(rc, 0)
+                popen_mock.assert_called_once()
+                self.assertNotIn("slides.pptx", " ".join(popen_mock.call_args.args[0]))
+                run_mock.assert_called_once()
+                self.assertTrue(any(a.endswith("slides.pptx") for a in run_mock.call_args.args[0]))
+
+            # When PowerPoint is already running, hand off directly via subprocess.run.
+            with (
+                mock.patch("o365_wine.launcher._is_powerpoint_running", return_value=True),
+                mock.patch("o365_wine.launcher.subprocess.Popen") as popen_mock,
+                mock.patch("o365_wine.launcher.subprocess.run", return_value=fake_ipc) as run_mock,
+            ):
+                rc = launch_app(cfg, runner, "powerpoint", files=[str(deck)])
+                self.assertEqual(rc, 0)
+                popen_mock.assert_not_called()
+                run_mock.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()
