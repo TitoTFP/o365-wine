@@ -67,16 +67,20 @@ def run_winetricks(
         )
     env = build_wine_env(cfg, runner)
     failed: List[str] = []
-    for verb in verbs:
-        print(f"Running winetricks verb: {verb} ...")
-        proc = subprocess.run([str(wt), "-q", verb], env=env, check=False)
-        if proc.returncode != 0:
-            if not continue_on_error:
-                raise subprocess.CalledProcessError(proc.returncode, proc.args)
-            print(
-                f"Warning: winetricks verb '{verb}' exited with code {proc.returncode}; continuing."
-            )
-            failed.append(verb)
+    if not continue_on_error:
+        print(f"Running winetricks: {' '.join(verbs)} ...")
+        subprocess.run([str(wt), "-q", *verbs], env=env, check=True)
+    else:
+        flags = [v for v in verbs if v.startswith("-")]
+        pkg_verbs = [v for v in verbs if not v.startswith("-")]
+        for verb in pkg_verbs:
+            print(f"Running winetricks verb: {verb} ...")
+            proc = subprocess.run([str(wt), "-q", *flags, verb], env=env, check=False)
+            if proc.returncode != 0:
+                print(
+                    f"Warning: winetricks verb '{verb}' exited with code {proc.returncode}; continuing."
+                )
+                failed.append(verb)
     if runner.wineserver_bin:
         subprocess.run([str(runner.wineserver_bin), "-w"], env=env, check=False)
     return failed
@@ -169,7 +173,7 @@ def init_prefix(
         if cfg.enable_webview2 and "webview2" not in verbs:
             verbs.append("webview2")
         failed = run_winetricks(cfg, runner, verbs, continue_on_error=True)
-        winetricks_ok = len(failed) < len(verbs)
+        winetricks_ok = len(failed) == 0
         webview2_ok = "webview2" in verbs and "webview2" not in failed
         # Re-apply registry patches so winetricks does not clobber our overrides
         apply_registry_patches(cfg, runner)
