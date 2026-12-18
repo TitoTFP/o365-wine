@@ -333,13 +333,17 @@ def install_managed_runner(
             raise
 
     print(f"Extracting {asset_name} into {runners_dir} ...")
-    before = {p.name for p in runners_dir.iterdir()} if runners_dir.is_dir() else set()
+    top_level_dirs: List[str] = []
     with tarfile.open(archive_path, "r:*") as tar:
+        seen_top: set[str] = set()
+        for member in tar.getmembers():
+            parts = Path(member.name).parts
+            if parts and parts[0] not in (".", "..") and parts[0] not in seen_top:
+                seen_top.add(parts[0])
+                top_level_dirs.append(parts[0])
         _safe_extract_tar(tar, runners_dir)
-    after = {p.name for p in runners_dir.iterdir()}
-    new_dirs = sorted(after - before)
 
-    candidates = [runners_dir / name for name in new_dirs] if new_dirs else sorted(runners_dir.iterdir(), reverse=True)
+    candidates = [runners_dir / name for name in top_level_dirs]
     for entry in candidates:
         if not entry.is_dir():
             continue
