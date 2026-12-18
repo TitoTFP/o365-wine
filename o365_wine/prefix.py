@@ -55,19 +55,31 @@ def run_winetricks(
     runner: WineRunner,
     verbs: List[str],
     winetricks_bin: Optional[Path] = None,
-) -> None:
+    continue_on_error: bool = False,
+) -> List[str]:
+    """Run winetricks verbs and return the list of verbs that failed (if continue_on_error)."""
     if not verbs:
-        return
+        return []
     wt = winetricks_bin or resolve_winetricks(cfg.cache_dir, auto_download=True)
     if wt is None:
         raise RuntimeError(
             "winetricks not found. Install winetricks via your package manager or allow download."
         )
     env = build_wine_env(cfg, runner)
-    print(f"Running winetricks verbs: {' '.join(verbs)} ...")
-    subprocess.run([str(wt), "-q", *verbs], env=env, check=True)
+    failed: List[str] = []
+    for verb in verbs:
+        print(f"Running winetricks verb: {verb} ...")
+        proc = subprocess.run([str(wt), "-q", verb], env=env, check=False)
+        if proc.returncode != 0:
+            if not continue_on_error:
+                raise subprocess.CalledProcessError(proc.returncode, proc.args)
+            print(
+                f"Warning: winetricks verb '{verb}' exited with code {proc.returncode}; continuing."
+            )
+            failed.append(verb)
     if runner.wineserver_bin:
         subprocess.run([str(runner.wineserver_bin), "-w"], env=env, check=False)
+    return failed
 
 
 def write_prefix_state(
@@ -156,9 +168,9 @@ def init_prefix(
         verbs = list(cfg.winetricks_verbs)
         if cfg.enable_webview2 and "webview2" not in verbs:
             verbs.append("webview2")
-        run_winetricks(cfg, runner, verbs)
-        winetricks_ok = True
-        webview2_ok = "webview2" in verbs
+        failed = run_winetricks(cfg, runner, verbs, continue_on_error=True)
+        winetricks_ok = len(failed) < len(verbs)
+        webview2_ok = "webview2" in verbs and "webview2" not in failed
         # Re-apply registry patches so winetricks does not clobber our overrides
         apply_registry_patches(cfg, runner)
 
