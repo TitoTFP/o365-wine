@@ -70,7 +70,7 @@ class TestInstallerAndLauncher(unittest.TestCase):
             user_reg = prefix / "user.reg"
             user_reg.write_text('"DisableHardwareAcceleration"=dword:00000000\n', encoding="utf-8")
 
-            cfg = Config(prefix_dir=str(prefix), disable_hw_acceleration=True)
+            cfg = Config(prefix=str(prefix), disable_hw_acceleration=True)
             runner = WineRunner(
                 name="wine-12.0-rc2-o365-wow64",
                 kind="managed",
