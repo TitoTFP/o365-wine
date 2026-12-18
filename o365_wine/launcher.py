@@ -15,12 +15,38 @@ from .registry import generate_proofing_registry, has_complete_proofing_override
 from .runners import WineRunner, build_wine_env
 
 
-def _is_powerpoint_running(prefix_path: Path) -> bool:
-    """Return True if a POWERPNT.EXE process is already running in this Wine prefix."""
+def _parse_wmctrl_line(wmctrl_line: str, with_pid: bool = False) -> tuple[Optional[int], str]:
+    """Parse a `wmctrl -l` or `wmctrl -lp` line into (pid, title)."""
+    if with_pid:
+        parts = wmctrl_line.strip().split(None, 4)
+        if len(parts) == 5:
+            try:
+                pid = int(parts[2])
+            except ValueError:
+                pid = None
+            return pid, parts[4].strip()
+    parts = wmctrl_line.strip().split(None, 3)
+    title = parts[3].strip() if len(parts) == 4 else wmctrl_line.strip()
+    return None, title
+
+
+def _is_powerpoint_main_window_title(wmctrl_line: str, with_pid: bool = False) -> bool:
+    """Return True if a `wmctrl` line is PowerPoint's main window (not splash or modal dialog)."""
+    _pid, title = _parse_wmctrl_line(wmctrl_line, with_pid=with_pid)
+    if not title:
+        return False
+    return title == "PowerPoint" or (
+        title.endswith(" - PowerPoint") and title != "Opening - PowerPoint"
+    )
+
+
+def _powerpoint_pids(prefix_path: Path) -> set[int]:
+    """Return the set of Linux PIDs for POWERPNT.EXE processes in this Wine prefix."""
     proc_root = Path("/proc")
     if not proc_root.is_dir():
-        return False
+        return set()
     prefix_bytes = f"WINEPREFIX={prefix_path}".encode("utf-8", errors="ignore")
+    pids: set[int] = set()
     for entry in proc_root.iterdir():
         if not entry.name.isdigit():
             continue
@@ -30,10 +56,73 @@ def _is_powerpoint_running(prefix_path: Path) -> bool:
                 continue
             environ = (entry / "environ").read_bytes()
             if prefix_bytes in environ:
-                return True
+                pids.add(int(entry.name))
         except OSError:
             continue
+    return pids
+
+
+def _has_powerpoint_window(env: Dict[str, str], pids: Optional[set[int]] = None) -> Optional[bool]:
+    """Return True if a PowerPoint main window is open (matching `pids` when given), False if none, or None if wmctrl is unavailable."""
+    wmctrl = shutil.which("wmctrl")
+    if not wmctrl or not (env.get("DISPLAY") or os.environ.get("DISPLAY")):
+        return None
+    try:
+        res = subprocess.run(
+            [wmctrl, "-lp"],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=3,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if res.returncode != 0:
+        return None
+    for line in (res.stdout or "").splitlines():
+        if not _is_powerpoint_main_window_title(line, with_pid=True):
+            continue
+        pid, _title = _parse_wmctrl_line(line, with_pid=True)
+        if pids is not None and pid is not None and pid > 0 and pid not in pids:
+            continue
+        return True
     return False
+
+
+def _is_powerpoint_running(prefix_path: Path) -> bool:
+    """Return True if a POWERPNT.EXE process is already running in this Wine prefix."""
+    return bool(_powerpoint_pids(prefix_path))
+
+
+def _wait_for_powerpoint_teardown(
+    prefix_path: Path,
+    env: Dict[str, str],
+    timeout: float = 10.0,
+) -> bool:
+    """Return True if an active PowerPoint instance is running, waiting out any windowless teardown.
+
+    After the user closes PowerPoint, its X11 window disappears immediately while POWERPNT.EXE
+    stays in /proc for ~2-3s flushing state. Reopening a .pptx during that window would mistake
+    the exiting process for a live instance and cold-start with a file argument (0x1e10a420 crash).
+    """
+    pids = _powerpoint_pids(prefix_path)
+    if not pids:
+        return False
+    has_win = _has_powerpoint_window(env, pids=pids)
+    if has_win is not False:
+        return True
+
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        time.sleep(0.2)
+        pids = _powerpoint_pids(prefix_path)
+        if not pids:
+            return False
+        has_win = _has_powerpoint_window(env, pids=pids)
+        if has_win is not False:
+            return True
+    return bool(_powerpoint_pids(prefix_path))
 
 
 def _wait_for_powerpoint_main_window(
@@ -65,8 +154,7 @@ def _wait_for_powerpoint_main_window(
                     deadline = min(deadline, time.monotonic() + 15.0)
                     continue
                 for line in (res.stdout or "").splitlines():
-                    title = line.strip()
-                    if title.endswith("PowerPoint") and "Opening - PowerPoint" not in title:
+                    if _is_powerpoint_main_window_title(line):
                         time.sleep(1.0)
                         return proc.poll() is None
             except (OSError, subprocess.SubprocessError):
@@ -186,20 +274,21 @@ def launch_app(
 
     # PowerPoint 365 crashes with 0x1e10a420 when cold-started directly with a file argument
     # under Wine (leaving Resiliency\StartupItems and triggering Safe Mode on the next launch).
-    # Booting PowerPoint cleanly first and handing off the file via its native single-instance
-    # IPC opens the presentation directly without crashing or leaving recovery state.
-    if (
-        key == "powerpoint"
-        and translated_files
-        and not any(a.lower() == "/safe" for a in extra_args)
-        and not _is_powerpoint_running(cfg.prefix_path)
-    ):
-        main_cmd: List[str] = [str(runner.wine_bin), str(installed[key]), *default_args, *extra_args]
-        main_proc = subprocess.Popen(main_cmd, env=env)
-        if _wait_for_powerpoint_main_window(main_proc, env):
-            ipc_cmd: List[str] = [str(runner.wine_bin), str(installed[key]), *translated_files]
-            subprocess.run(ipc_cmd, env=env, check=False)
-        return main_proc.wait()
+    # Wait out any windowless POWERPNT.EXE teardown from a just-closed instance, then boot
+    # PowerPoint cleanly and hand off the file via its native single-instance IPC.
+    if key == "powerpoint":
+        ppt_running = _wait_for_powerpoint_teardown(cfg.prefix_path, env)
+        if (
+            translated_files
+            and not any(a.lower() == "/safe" for a in extra_args)
+            and not ppt_running
+        ):
+            main_cmd: List[str] = [str(runner.wine_bin), str(installed[key]), *default_args, *extra_args]
+            main_proc = subprocess.Popen(main_cmd, env=env)
+            if _wait_for_powerpoint_main_window(main_proc, env):
+                ipc_cmd: List[str] = [str(runner.wine_bin), str(installed[key]), *translated_files]
+                subprocess.run(ipc_cmd, env=env, check=False)
+            return main_proc.wait()
 
     cmd: List[str] = [str(runner.wine_bin), str(installed[key]), *default_args, *extra_args, *translated_files]
     proc = subprocess.run(cmd, env=env, check=False)
