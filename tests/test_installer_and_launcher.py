@@ -8,7 +8,13 @@ from unittest import mock
 
 from o365_wine.config import Config
 from o365_wine.installer import generate_odt_config
-from o365_wine.launcher import _wait_for_powerpoint_main_window, launch_app, linux_to_wine_path
+from o365_wine.launcher import (
+    _is_powerpoint_main_window_title,
+    _wait_for_powerpoint_main_window,
+    _wait_for_powerpoint_teardown,
+    launch_app,
+    linux_to_wine_path,
+)
 from o365_wine.runners import WineRunner
 
 
@@ -182,9 +188,10 @@ class TestInstallerAndLauncher(unittest.TestCase):
                 run_mock.assert_called_once()
                 self.assertTrue(any(a.endswith("slides.pptx") for a in run_mock.call_args.args[0]))
 
-            # When PowerPoint is already running, hand off directly via subprocess.run.
+            # When PowerPoint is already running with an open window, hand off directly via subprocess.run.
             with (
                 mock.patch("o365_wine.launcher._is_powerpoint_running", return_value=True),
+                mock.patch("o365_wine.launcher._has_powerpoint_window", return_value=True),
                 mock.patch("o365_wine.launcher.subprocess.Popen") as popen_mock,
                 mock.patch("o365_wine.launcher.subprocess.run", return_value=fake_ipc) as run_mock,
             ):
@@ -193,14 +200,64 @@ class TestInstallerAndLauncher(unittest.TestCase):
                 popen_mock.assert_not_called()
                 run_mock.assert_called_once()
 
+            # When PowerPoint is mid-teardown (in /proc with no window), wait for exit then warm-start.
+            with (
+                mock.patch("o365_wine.launcher._is_powerpoint_running", side_effect=[True, True, False]),
+                mock.patch("o365_wine.launcher._has_powerpoint_window", return_value=False),
+                mock.patch("o365_wine.launcher._wait_for_powerpoint_main_window", return_value=True),
+                mock.patch("o365_wine.launcher.time.sleep"),
+                mock.patch("o365_wine.launcher.subprocess.Popen", return_value=fake_main) as popen_mock,
+                mock.patch("o365_wine.launcher.subprocess.run", return_value=fake_ipc) as run_mock,
+            ):
+                rc = launch_app(cfg, runner, "powerpoint", files=[str(deck)])
+                self.assertEqual(rc, 0)
+                popen_mock.assert_called_once()
+                run_mock.assert_called_once()
+
+    def test_powerpoint_window_title_matching_and_teardown_wait(self) -> None:
+        self.assertTrue(_is_powerpoint_main_window_title("0x0420000a  0 host PowerPoint"))
+        self.assertTrue(_is_powerpoint_main_window_title("0x0420000a  0 host slides - PowerPoint"))
+        self.assertFalse(_is_powerpoint_main_window_title("0x04400001  0 host Opening - PowerPoint"))
+        self.assertFalse(_is_powerpoint_main_window_title("0x04200005  0 host Microsoft PowerPoint"))
+
+        # Active window returns True immediately without sleeping.
+        with (
+            mock.patch("o365_wine.launcher._is_powerpoint_running", return_value=True),
+            mock.patch("o365_wine.launcher._has_powerpoint_window", return_value=True),
+            mock.patch("o365_wine.launcher.time.sleep") as sleep_mock,
+        ):
+            self.assertTrue(_wait_for_powerpoint_teardown(Path("/tmp/prefix"), {"DISPLAY": ":0"}))
+            sleep_mock.assert_not_called()
+
+        # Unavailable wmctrl preserves existing running-process behavior without sleeping.
+        with (
+            mock.patch("o365_wine.launcher._is_powerpoint_running", return_value=True),
+            mock.patch("o365_wine.launcher._has_powerpoint_window", return_value=None),
+            mock.patch("o365_wine.launcher.time.sleep") as sleep_mock,
+        ):
+            self.assertTrue(_wait_for_powerpoint_teardown(Path("/tmp/prefix"), {"DISPLAY": ":0"}))
+            sleep_mock.assert_not_called()
+
+        # Windowless exiting process waits until /proc clears and returns False.
+        with (
+            mock.patch("o365_wine.launcher._is_powerpoint_running", side_effect=[True, True, False]),
+            mock.patch("o365_wine.launcher._has_powerpoint_window", return_value=False),
+            mock.patch("o365_wine.launcher.time.sleep") as sleep_mock,
+        ):
+            self.assertFalse(_wait_for_powerpoint_teardown(Path("/tmp/prefix"), {"DISPLAY": ":0"}, timeout=5.0))
+            self.assertEqual(sleep_mock.call_count, 2)
+
     def test_wait_for_powerpoint_main_window_timeout_returns_false_with_wmctrl(self) -> None:
         fake_proc = mock.Mock()
         fake_proc.poll.return_value = None
-        splash_only = mock.Mock(returncode=0, stdout="0x01 0 host Opening - PowerPoint\n")
+        splash_and_modal = mock.Mock(
+            returncode=0,
+            stdout="0x01 0 host Opening - PowerPoint\n0x02 0 host Microsoft PowerPoint\n",
+        )
 
         with (
             mock.patch("o365_wine.launcher.shutil.which", return_value="/usr/bin/wmctrl"),
-            mock.patch("o365_wine.launcher.subprocess.run", return_value=splash_only),
+            mock.patch("o365_wine.launcher.subprocess.run", return_value=splash_and_modal),
             mock.patch("o365_wine.launcher.time.sleep"),
         ):
             self.assertFalse(_wait_for_powerpoint_main_window(fake_proc, {"DISPLAY": ":0"}, timeout=0.01))
