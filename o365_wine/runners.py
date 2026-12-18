@@ -51,6 +51,11 @@ class WineRunner:
         """Wine 9.0+ (or Proton/Soda based on Wine 9+) is strongly recommended for Office 365."""
         return self.version_tuple >= (9, 0) or self.kind in ("proton", "bottles")
 
+    @property
+    def is_wow64(self) -> bool:
+        """True for Wine WoW64 builds that reject WINEARCH=win32 and run 32-bit apps in win64 prefixes."""
+        return "wow64" in self.name.lower()
+
 
 def parse_wine_version(output: str) -> Tuple[int, int]:
     """Parse `wine --version` output into (major, minor)."""
@@ -213,7 +218,8 @@ def build_wine_env(
     """Construct the environment variables for executing a command inside the Office prefix."""
     env = os.environ.copy()
     env["WINEPREFIX"] = str(cfg.prefix_path)
-    env["WINEARCH"] = cfg.arch
+    # WoW64 Wine builds run 32-bit apps inside a win64 prefix and reject WINEARCH=win32
+    env["WINEARCH"] = "win64" if (cfg.arch == "win32" and runner.is_wow64) else cfg.arch
     env["WINEDEBUG"] = env.get("WINEDEBUG", "-all")
     env["WINE"] = str(runner.wine_bin)
     if runner.wineserver_bin:
