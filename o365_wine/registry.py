@@ -21,35 +21,39 @@ PROOFING_LEXICONS: tuple[tuple[str, str], ...] = (
 )
 
 
-def _proofing_override_lines(cfg: Config) -> List[str]:
-    is_32 = cfg.arch in ("win32", "32")
-    pf_candidates = ("Program Files (x86)", "Program Files") if is_32 else ("Program Files", "Program Files (x86)")
-    pf_name = pf_candidates[0]
-    proof_dir_host = cfg.prefix_path / "drive_c" / pf_name / "Microsoft Office" / "root" / "Office16" / "PROOF"
+def _detect_installed_proofing(
+    prefix_path: Path,
+    arch: str = "win64",
+) -> Optional[tuple[str, bool, List[tuple[str, str]]]]:
+    """Return (program_files_name, is_32bit, installed_lexicons) if Office proofing files exist."""
+    is_32 = arch in ("win32", "32")
+    pf_candidates = (
+        ("Program Files (x86)", "Program Files")
+        if is_32
+        else ("Program Files", "Program Files (x86)")
+    )
     for candidate_pf in pf_candidates:
-        candidate_dir = cfg.prefix_path / "drive_c" / candidate_pf / "Microsoft Office" / "root" / "Office16" / "PROOF"
-        if candidate_dir.is_dir():
-            pf_name = candidate_pf
-            proof_dir_host = candidate_dir
-            is_32 = candidate_pf == "Program Files (x86)"
-            break
-
-    proof_dir_win = f"C:\\\\{pf_name}\\\\Microsoft Office\\\\root\\\\Office16\\\\PROOF"
-    dll_win = f"{proof_dir_win}\\\\msspell7.dll"
-
-    if proof_dir_host.is_dir():
-        if not (proof_dir_host / "msspell7.dll").is_file():
-            return []
+        proof_dir = prefix_path / "drive_c" / candidate_pf / "Microsoft Office" / "root" / "Office16" / "PROOF"
+        if not proof_dir.is_dir() or not (proof_dir / "msspell7.dll").is_file():
+            continue
         lexicons = [
             (lang, lex)
             for lang, lex in PROOFING_LEXICONS
-            if (proof_dir_host / lex).is_file()
+            if (proof_dir / lex).is_file()
         ]
-    else:
-        lexicons = list(PROOFING_LEXICONS)
+        if lexicons:
+            return candidate_pf, candidate_pf == "Program Files (x86)", lexicons
+    return None
 
-    if not lexicons:
+
+def _proofing_override_lines(cfg: Config) -> List[str]:
+    detected = _detect_installed_proofing(cfg.prefix_path, cfg.arch)
+    if detected is None:
         return []
+    pf_name, is_32, lexicons = detected
+
+    proof_dir_win = f"C:\\\\{pf_name}\\\\Microsoft Office\\\\root\\\\Office16\\\\PROOF"
+    dll_win = f"{proof_dir_win}\\\\msspell7.dll"
 
     lines: List[str] = [
         "; Register bundled Office 365 Click-to-Run spellcheckers so Word enables proofing without Missing Proofing Tools banner",
@@ -242,30 +246,34 @@ def inspect_registry_patches(prefix_path: Path) -> Dict[str, bool]:
         if system_reg.is_file()
         else ""
     )
+    installed_proofing = _detect_installed_proofing(prefix_path)
     if not user_reg.is_file():
-        return {
+        result = {
             "wam_disabled": False,
             "oneauth_broker_disabled": False,
             "dll_overrides": False,
             "vnext_licensing": False,
             "hw_accel_disabled": False,
             "msptls_msi_registered": "DCACC5CDCA7A3DF4F90749455BED1516" in sys_content,
-            "proofing_tools": False,
             "font_smoothing": False,
         }
+        if installed_proofing is not None:
+            result["proofing_tools"] = False
+        return result
 
     content = user_reg.read_text(encoding="utf-8", errors="ignore")
-    has_proofing = (
-        "Proofing Tools\\\\1.0\\\\Override" in content
-        or "Proofing Tools\\1.0\\Override" in content
-    )
-    return {
+    result = {
         "wam_disabled": "DisableAADWAM" in content and "DisableMSAWAM" in content,
         "oneauth_broker_disabled": "DisableBrokerForOneAuth" in content,
         "dll_overrides": '"riched20"="native,builtin"' in content,
         "vnext_licensing": "LicensingNext" in content,
         "hw_accel_disabled": '"DisableHardwareAcceleration"=dword:00000001' in content,
         "msptls_msi_registered": "DCACC5CDCA7A3DF4F90749455BED1516" in sys_content,
-        "proofing_tools": has_proofing,
         "font_smoothing": "FontSmoothingType" in content,
     }
+    if installed_proofing is not None:
+        result["proofing_tools"] = (
+            "Proofing Tools\\\\1.0\\\\Override" in content
+            or "Proofing Tools\\1.0\\Override" in content
+        )
+    return result
