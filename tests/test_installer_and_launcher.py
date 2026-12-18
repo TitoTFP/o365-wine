@@ -140,7 +140,7 @@ class TestInstallerAndLauncher(unittest.TestCase):
     def test_wait_for_powerpoint_main_window_timeout_returns_false_with_wmctrl(self) -> None:
         fake_proc = mock.Mock()
         fake_proc.poll.return_value = None
-        splash_only = mock.Mock(stdout="0x01 0 host Opening - PowerPoint\n")
+        splash_only = mock.Mock(returncode=0, stdout="0x01 0 host Opening - PowerPoint\n")
 
         with (
             mock.patch("o365_wine.launcher.shutil.which", return_value="/usr/bin/wmctrl"),
@@ -148,6 +148,15 @@ class TestInstallerAndLauncher(unittest.TestCase):
             mock.patch("o365_wine.launcher.time.sleep"),
         ):
             self.assertFalse(_wait_for_powerpoint_main_window(fake_proc, {"DISPLAY": ":0"}, timeout=0.01))
+
+        # When wmctrl fails (e.g. WM without EWMH client list), fall back to timed wait and proceed.
+        wmctrl_unsupported = mock.Mock(returncode=1, stdout="")
+        with (
+            mock.patch("o365_wine.launcher.shutil.which", return_value="/usr/bin/wmctrl"),
+            mock.patch("o365_wine.launcher.subprocess.run", return_value=wmctrl_unsupported),
+            mock.patch("o365_wine.launcher.time.sleep"),
+        ):
+            self.assertTrue(_wait_for_powerpoint_main_window(fake_proc, {"DISPLAY": ":0"}, timeout=0.01))
 
 
 if __name__ == "__main__":

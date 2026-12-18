@@ -59,13 +59,19 @@ def _wait_for_powerpoint_main_window(
                     timeout=3,
                     check=False,
                 )
+                if res.returncode != 0:
+                    use_wmctrl = False
+                    deadline = min(deadline, time.monotonic() + 15.0)
+                    continue
                 for line in (res.stdout or "").splitlines():
                     title = line.strip()
                     if title.endswith("PowerPoint") and "Opening - PowerPoint" not in title:
                         time.sleep(1.0)
                         return proc.poll() is None
             except (OSError, subprocess.SubprocessError):
-                pass
+                use_wmctrl = False
+                deadline = min(deadline, time.monotonic() + 15.0)
+                continue
         time.sleep(0.5)
     # When wmctrl is available, timing out without seeing the main window means
     # PowerPoint is not confirmed ready yet — do not send IPC that could crash it.
