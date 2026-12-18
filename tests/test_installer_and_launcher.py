@@ -123,9 +123,25 @@ class TestInstallerAndLauncher(unittest.TestCase):
                 self.assertIn("Override\\en-US", reg_content)
                 self.assertNotIn("Override\\es-ES", reg_content)
 
-            # Once present in user.reg, regedit is not invoked again.
+            # An empty key or an override for a different language must still trigger repair.
             user_reg.write_text(
-                "[Software\\\\Microsoft\\\\Shared Tools\\\\Proofing Tools\\\\1.0\\\\Override\\\\en-US]\n",
+                "[Software\\\\Microsoft\\\\Shared Tools\\\\Proofing Tools\\\\1.0\\\\Override\\\\en-US]\n"
+                "[Software\\\\Microsoft\\\\Shared Tools\\\\Proofing Tools\\\\1.0\\\\Override\\\\es-ES]\n"
+                '"DLL"="a"\n"LEX"="b"\n"DLL64"="a"\n"LEX64"="b"\n',
+                encoding="utf-8",
+            )
+            with mock.patch("o365_wine.launcher.subprocess.run", return_value=fake_proc) as run_mock:
+                rc = launch_app(cfg, runner, "word")
+                self.assertEqual(rc, 0)
+                self.assertEqual(run_mock.call_count, 2)
+
+            # Once all required values for the installed lexicon are present, regedit is not invoked again.
+            user_reg.write_text(
+                "[Software\\\\Microsoft\\\\Shared Tools\\\\Proofing Tools\\\\1.0\\\\Override\\\\en-US]\n"
+                '"DLL"="C:\\\\Program Files\\\\Microsoft Office\\\\root\\\\Office16\\\\PROOF\\\\msspell7.dll"\n'
+                '"LEX"="C:\\\\Program Files\\\\Microsoft Office\\\\root\\\\Office16\\\\PROOF\\\\MSSP7EN.LEX"\n'
+                '"DLL64"="C:\\\\Program Files\\\\Microsoft Office\\\\root\\\\Office16\\\\PROOF\\\\msspell7.dll"\n'
+                '"LEX64"="C:\\\\Program Files\\\\Microsoft Office\\\\root\\\\Office16\\\\PROOF\\\\MSSP7EN.LEX"\n',
                 encoding="utf-8",
             )
             with mock.patch("o365_wine.launcher.subprocess.run", return_value=fake_proc) as run_mock:

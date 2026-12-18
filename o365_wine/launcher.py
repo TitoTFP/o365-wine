@@ -11,7 +11,7 @@ from typing import Dict, List, Optional, Sequence
 
 from .config import Config, OFFICE_APPS
 from .dlls import find_installed_apps
-from .registry import generate_proofing_registry
+from .registry import generate_proofing_registry, has_complete_proofing_overrides
 from .runners import WineRunner, build_wine_env
 
 
@@ -164,13 +164,8 @@ def launch_app(
             check=False,
         )
 
-    # Heal prefixes upgraded from older o365-wine versions that lack Proofing Tools overrides.
-    proof_dir = installed[key].parent / "PROOF"
-    has_proofing_override = (
-        "Proofing Tools\\\\1.0\\\\Override" in user_reg_text
-        or "Proofing Tools\\1.0\\Override" in user_reg_text
-    )
-    if (proof_dir / "msspell7.dll").is_file() and not has_proofing_override:
+    # Heal prefixes upgraded from older o365-wine versions that lack complete Proofing Tools overrides.
+    if not has_complete_proofing_overrides(cfg.prefix_path, user_reg_text, cfg.arch):
         proofing_reg = generate_proofing_registry(cfg)
         if proofing_reg:
             reg_path = cfg.prefix_path / "o365-wine-proofing.reg"

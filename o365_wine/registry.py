@@ -80,6 +80,42 @@ def generate_proofing_registry(cfg: Config) -> Optional[str]:
     return "\n".join(["Windows Registry Editor Version 5.00", "", *body])
 
 
+def has_complete_proofing_overrides(
+    prefix_path: Path,
+    user_reg_text: str,
+    arch: str = "win64",
+) -> bool:
+    """Return True if every installed proofing lexicon has its required Override values in user.reg."""
+    detected = _detect_installed_proofing(prefix_path, arch)
+    if detected is None:
+        return True
+    _pf_name, is_32, lexicons = detected
+    required_values = ("\"dll\"=", "\"lex\"=") if is_32 else ("\"dll\"=", "\"lex\"=", "\"dll64\"=", "\"lex64\"=")
+
+    sections: Dict[str, str] = {}
+    current_key: Optional[str] = None
+    current_lines: List[str] = []
+    for raw_line in user_reg_text.splitlines():
+        stripped = raw_line.strip()
+        if stripped.startswith("[") and "]" in stripped:
+            if current_key is not None:
+                sections[current_key] = "\n".join(current_lines).lower()
+            header = stripped[1 : stripped.index("]")].replace("\\\\", "\\").lower()
+            current_key = header
+            current_lines = []
+        elif current_key is not None:
+            current_lines.append(stripped)
+    if current_key is not None:
+        sections[current_key] = "\n".join(current_lines).lower()
+
+    for lang, _lex in lexicons:
+        suffix = f"software\\microsoft\\shared tools\\proofing tools\\1.0\\override\\{lang.lower()}"
+        body = next((val for key, val in sections.items() if key.endswith(suffix)), None)
+        if body is None or not all(req in body for req in required_values):
+            return False
+    return True
+
+
 def generate_compat_registry(cfg: Config) -> str:
     """Generate a Windows Registry (.reg) patch tailored for Office 365 on Wine."""
     lines: List[str] = [
@@ -272,8 +308,5 @@ def inspect_registry_patches(prefix_path: Path) -> Dict[str, bool]:
         "font_smoothing": "FontSmoothingType" in content,
     }
     if installed_proofing is not None:
-        result["proofing_tools"] = (
-            "Proofing Tools\\\\1.0\\\\Override" in content
-            or "Proofing Tools\\1.0\\Override" in content
-        )
+        result["proofing_tools"] = has_complete_proofing_overrides(prefix_path, content)
     return result
