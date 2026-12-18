@@ -1,2 +1,94 @@
 # o365-wine
-Wine-based compatibility layer for running Microsoft Office 365 on Linux
+
+Layer kompatibilitas berbasis Wine untuk menjalankan **Microsoft Office 365** (Word, Excel, PowerPoint, OneNote) secara langsung di Linux tanpa VM Windows dan tanpa wrapper web.
+
+## Apa yang dilakukan `o365-wine`?
+
+Stock Wine biasanya gagal saat menginstal atau menjalankan Microsoft 365 Click-to-Run karena masalah versi Wine, Direct2D, lisensi Windows SPP, DLL Click-to-Run yang tidak ditemukan, dan path file Linux. `o365-wine` mengotomatiskan seluruh layer kompatibilitasnya:
+
+- **Runner Manager**: Mendeteksi WineHQ, GE-Proton, dan Bottles/Soda, atau mengunduh runner **Wine WoW64 / Staging / GE-Proton** modern secara otomatis (penting untuk distro dengan Wine lama seperti Ubuntu 22.04).
+- **Isolated Prefix + Registry Patches**: Membuat prefix Windows 10 terisolasi dengan patch Direct2D (`max_version_factory=0`), disable hardware acceleration, override DLL (`riched20`, `msxml6`, `gdiplus`, VC++ runtime), font smoothing + fallback metrik (`Calibri -> Carlito`, `Cambria -> Caladea`), dan mode lisensi **vNext token** (agar aktivasi memakai login akun Microsoft 365, bukan Windows SPP).
+- **Winetricks Orchestration**: Otomatis menjalankan `corefonts`, `msxml6`, `riched20`, `gdiplus`, serta opsi `webview2` untuk login OAuth/2FA.
+- **Office Deployment Tool (ODT)**: Mengunduh ODT resmi dari Microsoft, menghasilkan `configuration.xml`, dan menjalankan instalasi Click-to-Run dua tahap (download + configure) dengan cache yang bisa dilanjutkan.
+- **Click-to-Run DLL Shim**: Otomatis menyalin `AppvIsvSubsystems*.dll`, `AppvIsvStream*.dll`, dan `C2R*.dll` ke folder `Office16` agar aplikasi Office tidak crash saat startup.
+- **Integrasi Desktop Linux**: Translasi path Linux ke Wine (`o365-wine word ~/dokumen.docx`), pembuatan `.desktop` launcher + ikon SVG, perintah cepat (`o365-word`, `o365-excel`, `o365-powerpoint`, `o365-onenote`), dan asosiasi MIME opsional.
+
+## Instalasi
+
+### 1. Dependensi sistem (disarankan)
+
+- **Ubuntu / Debian**:
+  ```bash
+  sudo apt install -y cabextract winbind libgnutls30 libfreetype6 fontconfig fonts-crosextra-carlito fonts-crosextra-caladea
+  ```
+- **Arch / EndeavourOS**:
+  ```bash
+  sudo pacman -S --needed cabextract samba gnutls freetype2 fontconfig ttf-carlito ttf-caladea
+  ```
+- **Fedora**:
+  ```bash
+  sudo dnf install -y cabextract samba-winbind-clients gnutls freetype fontconfig google-crosextra-carlito-fonts google-crosextra-caladea-fonts
+  ```
+
+### 2. Pasang `o365-wine`
+
+```bash
+git clone https://github.com/TitoTFP/o365-wine.git
+cd o365-wine
+./install.sh
+```
+
+> Tidak memerlukan dependensi Python eksternal (hanya Python 3.9+ standard library).
+
+## Cara Pakai (Quickstart)
+
+```bash
+# 1. Cek kesiapan sistem
+o365-wine doctor
+
+# 2. Pasang runner Wine WoW64 modern (jika sistem belum punya Wine >= 9.0 / GE-Proton / Soda)
+o365-wine runner install wine-wow64
+
+# 3. Instal Microsoft 365 (unduh via Office Deployment Tool + patch kompatibilitas + shortcut desktop)
+o365-wine install
+# Opsi populer:
+#   o365-wine install --product O365ProPlusRetail --lang id-id --webview2 --set-defaults
+#   o365-wine install --installer ~/Downloads/OfficeSetup.exe
+
+# 4. Jalankan aplikasi Office
+o365-wine word
+o365-wine word ~/Documents/laporan.docx
+o365-wine excel ~/Documents/data.xlsx
+o365-wine powerpoint ~/Documents/presentasi.pptx
+```
+
+Atau langsung dari menu aplikasi Linux (GNOME / KDE) dan perintah cepat `o365-word`, `o365-excel`, `o365-powerpoint`, `o365-onenote`.
+
+## Referensi Perintah
+
+| Perintah | Fungsi |
+|---|---|
+| `o365-wine doctor` | Diagnostik sistem, runner, library, disk, dan status prefix |
+| `o365-wine status` | Ringkasan prefix, runner aktif, aplikasi terpasang, dan patch registry |
+| `o365-wine runner list` | Daftar semua runner Wine/GE-Proton/Soda yang terdeteksi |
+| `o365-wine runner install [wine-wow64\|wine-staging\|ge-proton]` | Unduh runner Wine modern |
+| `o365-wine runner use <nama\|path>` | Pilih runner aktif |
+| `o365-wine init` | Inisialisasi prefix, patch registry, dan winetricks saja |
+| `o365-wine install [opsi]` | Instalasi penuh Microsoft 365 |
+| `o365-wine word\|excel\|powerpoint\|onenote [file...]` | Jalankan aplikasi dengan translasi path Linux otomatis |
+| `o365-wine repair` | Terapkan ulang patch registry & salin ulang DLL Click-to-Run (berguna setelah update Office) |
+| `o365-wine desktop install [--set-defaults]` | Pasang `.desktop` entry, ikon, dan asosiasi file `.docx`/`.xlsx`/`.pptx` |
+| `o365-wine desktop uninstall` | Hapus shortcut desktop tanpa menghapus Office |
+| `o365-wine winecfg \| regedit \| shell` | Buka utilitas Wine di dalam prefix Office |
+| `o365-wine config show \| set <key> <value>` | Lihat atau ubah konfigurasi permanen |
+
+## Catatan Kompatibilitas
+
+- **Lisensi**: Memerlukan akun Microsoft 365 aktif (Personal, Family, Business, atau Enterprise). Aktivasi memakai login akun Microsoft (vNext token). Untuk akun kantor/Enterprise yang memakai Shared Computer Activation, tambahkan `--sca`.
+- **Login OAuth / 2FA**: Jika jendela sign-in Microsoft kosong, jalankan `o365-wine winetricks webview2`.
+- **Outlook**: Masih eksperimental karena keterbatasan MAPI/WAM di Wine; secara default dikecualikan dari `configuration.xml` (Word, Excel, PowerPoint, dan OneNote adalah fokus utama).
+- **Lisensi Volume/LTSC**: Key MAK/KMS bergantung pada Windows Software Protection Platform (SPP) yang belum diimplementasikan penuh di Wine.
+
+## Lisensi
+
+MIT
