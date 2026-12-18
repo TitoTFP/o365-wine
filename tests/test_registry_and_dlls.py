@@ -35,6 +35,27 @@ class TestRegistryAndDlls(unittest.TestCase):
         self.assertIn("DCACC5CDCA7A3DF4F90749455BED1516", reg)
         self.assertIn('"Calibri"="Carlito"', reg)
 
+        # Fresh prefixes without installed Office PROOF files must not pre-register nonexistent lexicons.
+        with tempfile.TemporaryDirectory() as tmp:
+            fresh_cfg = Config(prefix=tmp)
+            self.assertNotIn("Proofing Tools\\1.0\\Override", generate_compat_registry(fresh_cfg))
+
+            proof_dir = Path(tmp) / "drive_c/Program Files/Microsoft Office/root/Office16/PROOF"
+            proof_dir.mkdir(parents=True)
+            (proof_dir / "msspell7.dll").write_bytes(b"MZ")
+            (proof_dir / "MSSP7EN.LEX").write_bytes(b"LEX")
+            installed_reg = generate_compat_registry(fresh_cfg)
+            self.assertIn("Proofing Tools\\1.0\\Override\\en-US", installed_reg)
+            self.assertIn(
+                '"DLL64"="C:\\\\Program Files\\\\Microsoft Office\\\\root\\\\Office16\\\\PROOF\\\\msspell7.dll"',
+                installed_reg,
+            )
+            self.assertIn(
+                '"LEX64"="C:\\\\Program Files\\\\Microsoft Office\\\\root\\\\Office16\\\\PROOF\\\\MSSP7EN.LEX"',
+                installed_reg,
+            )
+            self.assertNotIn("Proofing Tools\\1.0\\Override\\es-ES", installed_reg)
+
         cfg_d2d = Config(disable_direct2d=True)
         self.assertIn('"max_version_factory"=dword:00000000', generate_compat_registry(cfg_d2d))
 
@@ -102,6 +123,22 @@ class TestRegistryAndDlls(unittest.TestCase):
             self.assertIn("C2R64.dll", res.copied)
             self.assertFalse(dangling.is_symlink())
             self.assertEqual(dangling.read_bytes(), b"MZ-real-c2r64")
+
+    def test_sync_mirrors_vfs_proof_directory(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            prefix = Path(tmp)
+            c2r = prefix / "drive_c/Program Files/Common Files/Microsoft Shared/ClickToRun"
+            office16 = prefix / "drive_c/Program Files/Microsoft Office/root/Office16"
+            vfs_proof = prefix / "drive_c/Program Files/Microsoft Office/root/vfs/ProgramFilesCommonX64/Microsoft Shared/PROOF"
+            c2r.mkdir(parents=True)
+            office16.mkdir(parents=True)
+            vfs_proof.mkdir(parents=True)
+            (vfs_proof / "MSLID.DLL").write_bytes(b"MZ")
+
+            sync_click_to_run_dlls(prefix)
+            mirrored = prefix / "drive_c/Program Files/Common Files/Microsoft Shared/PROOF"
+            self.assertTrue(mirrored.is_symlink())
+            self.assertEqual(mirrored.resolve(), vfs_proof.resolve())
 
 
 if __name__ == "__main__":

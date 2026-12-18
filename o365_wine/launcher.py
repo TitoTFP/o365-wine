@@ -11,6 +11,7 @@ from typing import Dict, List, Optional, Sequence
 
 from .config import Config, OFFICE_APPS
 from .dlls import find_installed_apps
+from .registry import generate_proofing_registry, has_complete_proofing_overrides
 from .runners import WineRunner, build_wine_env
 
 
@@ -140,25 +141,37 @@ def launch_app(
 
     # Heal prefixes upgraded from older o365-wine versions where launching Excel wrote
     # DisableHardwareAcceleration=0 into the shared Office Graphics registry key.
-    if cfg.disable_hw_acceleration:
-        user_reg = cfg.prefix_path / "user.reg"
-        if user_reg.is_file() and '"DisableHardwareAcceleration"=dword:00000000' in user_reg.read_text(
-            encoding="utf-8", errors="ignore"
-        ):
+    user_reg = cfg.prefix_path / "user.reg"
+    user_reg_text = user_reg.read_text(encoding="utf-8", errors="ignore") if user_reg.is_file() else ""
+    if cfg.disable_hw_acceleration and '"DisableHardwareAcceleration"=dword:00000000' in user_reg_text:
+        subprocess.run(
+            [
+                str(runner.wine_bin),
+                "reg",
+                "add",
+                r"HKCU\Software\Microsoft\Office\16.0\Common\Graphics",
+                "/v",
+                "DisableHardwareAcceleration",
+                "/t",
+                "REG_DWORD",
+                "/d",
+                "1",
+                "/f",
+            ],
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+
+    # Heal prefixes upgraded from older o365-wine versions that lack complete Proofing Tools overrides.
+    if not has_complete_proofing_overrides(cfg.prefix_path, user_reg_text, cfg.arch):
+        proofing_reg = generate_proofing_registry(cfg)
+        if proofing_reg:
+            reg_path = cfg.prefix_path / "o365-wine-proofing.reg"
+            reg_path.write_text(proofing_reg, encoding="utf-8")
             subprocess.run(
-                [
-                    str(runner.wine_bin),
-                    "reg",
-                    "add",
-                    r"HKCU\Software\Microsoft\Office\16.0\Common\Graphics",
-                    "/v",
-                    "DisableHardwareAcceleration",
-                    "/t",
-                    "REG_DWORD",
-                    "/d",
-                    "1",
-                    "/f",
-                ],
+                [str(runner.wine_bin), "regedit", "/S", str(reg_path)],
                 env=env,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,

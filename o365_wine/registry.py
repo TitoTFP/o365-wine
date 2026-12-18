@@ -4,10 +4,116 @@ from __future__ import annotations
 
 import subprocess
 from pathlib import Path
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 from .config import Config, PRODUCT_PRESETS
 from .runners import WineRunner, build_wine_env
+
+# Bundled Office 365 Click-to-Run spellchecker lexicons in Office16\PROOF\.
+# Under Wine, Click-to-Run's virtualized MSI component table (vreg.dat) is not
+# registered into HKLM\Software\Classes\Installer\Components, so Word falls back
+# to HKCU\Software\Microsoft\Shared Tools\Proofing Tools\1.0\Override\<lang>
+# (reading DLL64/LEX64 on 64-bit Office and DLL/LEX on 32-bit Office).
+PROOFING_LEXICONS: tuple[tuple[str, str], ...] = (
+    ("en-US", "MSSP7EN.LEX"),
+    ("es-ES", "MSSP7ES.LEX"),
+    ("fr-FR", "MSSP7FR.LEX"),
+)
+
+
+def _detect_installed_proofing(
+    prefix_path: Path,
+    arch: str = "win64",
+) -> Optional[tuple[str, bool, List[tuple[str, str]]]]:
+    """Return (program_files_name, is_32bit, installed_lexicons) if Office proofing files exist."""
+    is_32 = arch in ("win32", "32")
+    pf_candidates = (
+        ("Program Files (x86)", "Program Files")
+        if is_32
+        else ("Program Files", "Program Files (x86)")
+    )
+    for candidate_pf in pf_candidates:
+        proof_dir = prefix_path / "drive_c" / candidate_pf / "Microsoft Office" / "root" / "Office16" / "PROOF"
+        if not proof_dir.is_dir() or not (proof_dir / "msspell7.dll").is_file():
+            continue
+        lexicons = [
+            (lang, lex)
+            for lang, lex in PROOFING_LEXICONS
+            if (proof_dir / lex).is_file()
+        ]
+        if lexicons:
+            return candidate_pf, candidate_pf == "Program Files (x86)", lexicons
+    return None
+
+
+def _proofing_override_lines(cfg: Config) -> List[str]:
+    detected = _detect_installed_proofing(cfg.prefix_path, cfg.arch)
+    if detected is None:
+        return []
+    pf_name, is_32, lexicons = detected
+
+    proof_dir_win = f"C:\\\\{pf_name}\\\\Microsoft Office\\\\root\\\\Office16\\\\PROOF"
+    dll_win = f"{proof_dir_win}\\\\msspell7.dll"
+
+    lines: List[str] = [
+        "; Register bundled Office 365 Click-to-Run spellcheckers so Word enables proofing without Missing Proofing Tools banner",
+    ]
+    for lang, lex in lexicons:
+        lex_win = f"{proof_dir_win}\\\\{lex}"
+        lines.append(
+            f"[HKEY_CURRENT_USER\\Software\\Microsoft\\Shared Tools\\Proofing Tools\\1.0\\Override\\{lang}]"
+        )
+        lines.append(f'"DLL"="{dll_win}"')
+        lines.append(f'"LEX"="{lex_win}"')
+        if not is_32:
+            lines.append(f'"DLL64"="{dll_win}"')
+            lines.append(f'"LEX64"="{lex_win}"')
+        lines.append("")
+    return lines
+
+
+def generate_proofing_registry(cfg: Config) -> Optional[str]:
+    """Generate a standalone .reg patch registering bundled Office 365 proofing tools."""
+    body = _proofing_override_lines(cfg)
+    if not body:
+        return None
+    return "\n".join(["Windows Registry Editor Version 5.00", "", *body])
+
+
+def has_complete_proofing_overrides(
+    prefix_path: Path,
+    user_reg_text: str,
+    arch: str = "win64",
+) -> bool:
+    """Return True if every installed proofing lexicon has its required Override values in user.reg."""
+    detected = _detect_installed_proofing(prefix_path, arch)
+    if detected is None:
+        return True
+    _pf_name, is_32, lexicons = detected
+    required_values = ("\"dll\"=", "\"lex\"=") if is_32 else ("\"dll\"=", "\"lex\"=", "\"dll64\"=", "\"lex64\"=")
+
+    sections: Dict[str, str] = {}
+    current_key: Optional[str] = None
+    current_lines: List[str] = []
+    for raw_line in user_reg_text.splitlines():
+        stripped = raw_line.strip()
+        if stripped.startswith("[") and "]" in stripped:
+            if current_key is not None:
+                sections[current_key] = "\n".join(current_lines).lower()
+            header = stripped[1 : stripped.index("]")].replace("\\\\", "\\").lower()
+            current_key = header
+            current_lines = []
+        elif current_key is not None:
+            current_lines.append(stripped)
+    if current_key is not None:
+        sections[current_key] = "\n".join(current_lines).lower()
+
+    for lang, _lex in lexicons:
+        suffix = f"software\\microsoft\\shared tools\\proofing tools\\1.0\\override\\{lang.lower()}"
+        body = next((val for key, val in sections.items() if key.endswith(suffix)), None)
+        if body is None or not all(req in body for req in required_values):
+            return False
+    return True
 
 
 def generate_compat_registry(cfg: Config) -> str:
@@ -139,6 +245,7 @@ def generate_compat_registry(cfg: Config) -> str:
             '"Segoe UI"="Liberation Sans"',
             '"Consolas"="Liberation Mono"',
             "",
+            *_proofing_override_lines(cfg),
         ]
     )
 
@@ -175,8 +282,9 @@ def inspect_registry_patches(prefix_path: Path) -> Dict[str, bool]:
         if system_reg.is_file()
         else ""
     )
+    installed_proofing = _detect_installed_proofing(prefix_path)
     if not user_reg.is_file():
-        return {
+        result = {
             "wam_disabled": False,
             "oneauth_broker_disabled": False,
             "dll_overrides": False,
@@ -185,9 +293,12 @@ def inspect_registry_patches(prefix_path: Path) -> Dict[str, bool]:
             "msptls_msi_registered": "DCACC5CDCA7A3DF4F90749455BED1516" in sys_content,
             "font_smoothing": False,
         }
+        if installed_proofing is not None:
+            result["proofing_tools"] = False
+        return result
 
     content = user_reg.read_text(encoding="utf-8", errors="ignore")
-    return {
+    result = {
         "wam_disabled": "DisableAADWAM" in content and "DisableMSAWAM" in content,
         "oneauth_broker_disabled": "DisableBrokerForOneAuth" in content,
         "dll_overrides": '"riched20"="native,builtin"' in content,
@@ -196,3 +307,6 @@ def inspect_registry_patches(prefix_path: Path) -> Dict[str, bool]:
         "msptls_msi_registered": "DCACC5CDCA7A3DF4F90749455BED1516" in sys_content,
         "font_smoothing": "FontSmoothingType" in content,
     }
+    if installed_proofing is not None:
+        result["proofing_tools"] = has_complete_proofing_overrides(prefix_path, content)
+    return result

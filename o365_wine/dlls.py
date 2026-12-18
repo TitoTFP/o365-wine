@@ -157,7 +157,7 @@ def sync_click_to_run_dlls(prefix_path: Path) -> DllSyncResult:
             continue
         target_common = pf / "Common Files" / "Microsoft Shared"
         target_common.mkdir(parents=True, exist_ok=True)
-        for sub in ("Office16", "THEMES16", "VBA", "TEXTCONV"):
+        for sub in ("Office16", "THEMES16", "VBA", "TEXTCONV", "PROOF"):
             src_sub = vfs_common / sub
             dst_sub = target_common / sub
             if src_sub.is_dir() and not dst_sub.exists() and not dst_sub.is_symlink():
