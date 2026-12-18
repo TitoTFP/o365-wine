@@ -22,6 +22,7 @@ WINETRICKS_RAW_URL = (
 )
 WINE_GECKO_VERSION = "2.47.4"
 WINE_GECKO_BASE_URL = f"https://dl.winehq.org/wine/wine-gecko/{WINE_GECKO_VERSION}"
+CABEXTRACT_REQUIRED_VERBS = frozenset({"corefonts", "msxml6", "gdiplus"})
 
 
 def resolve_winetricks(cache_dir: Path, auto_download: bool = True) -> Optional[Path]:
@@ -62,6 +63,14 @@ def run_winetricks(
     """Run winetricks verbs and return the list of verbs that failed (if continue_on_error)."""
     if not verbs:
         return []
+    needs_cabextract = any(v in CABEXTRACT_REQUIRED_VERBS for v in verbs)
+    if needs_cabextract and not shutil.which("cabextract"):
+        raise RuntimeError(
+            "cabextract not found on PATH. winetricks requires cabextract to install msxml6, "
+            "corefonts, and gdiplus (without msxml6, Office Click-to-Run fails with error 30175-45). "
+            "Install it first: `sudo apt install cabextract` (Debian/Ubuntu), "
+            "`sudo pacman -S cabextract` (Arch/CachyOS), or `sudo dnf install cabextract` (Fedora)."
+        )
     wt = winetricks_bin or resolve_winetricks(cfg.cache_dir, auto_download=True)
     if wt is None:
         raise RuntimeError(
@@ -233,6 +242,12 @@ def init_prefix(
         if cfg.enable_webview2 and "webview2" not in verbs:
             verbs.append("webview2")
         failed = run_winetricks(cfg, runner, verbs, continue_on_error=True)
+        if "msxml6" in failed:
+            raise RuntimeError(
+                "winetricks verb 'msxml6' failed; Office Click-to-Run installation requires native "
+                "msxml6 (otherwise OfficeVirtRegistration fails with error 30175-45). "
+                "Check network access and that `cabextract` works, then re-run."
+            )
         winetricks_ok = len(failed) == 0
         webview2_ok = "webview2" in verbs and "webview2" not in failed
         # Re-apply registry patches so winetricks does not clobber our overrides

@@ -86,9 +86,9 @@ def run_doctor(cfg: Config) -> List[CheckResult]:
         results.append(
             CheckResult(
                 "cabextract",
-                "WARN",
-                "Not found (needed by winetricks corefonts/msxml6 and fast ODT extraction).",
-                fix="Install `cabextract` (e.g. `sudo apt install cabextract` or `sudo pacman -S cabextract`).",
+                "FAIL",
+                "Not found (required by winetricks msxml6/corefonts/gdiplus; Office install fails with 30175-45 without it).",
+                fix="Install `cabextract` (e.g. `sudo apt install cabextract`, `sudo pacman -S cabextract`, or `sudo dnf install cabextract`).",
             )
         )
 
