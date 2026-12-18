@@ -70,19 +70,50 @@ def run_winetricks(
         subprocess.run([str(runner.wineserver_bin), "-w"], env=env, check=False)
 
 
-def write_prefix_state(cfg: Config, runner: WineRunner) -> Path:
+def write_prefix_state(
+    cfg: Config,
+    runner: WineRunner,
+    winetricks_applied: Optional[bool] = None,
+    webview2_installed: Optional[bool] = None,
+) -> Path:
+    existing = read_prefix_state(cfg.prefix_path) or {}
     state_file = cfg.prefix_path / ".o365-wine-state.json"
     state = {
         "o365_wine_version": __version__,
-        "arch": cfg.arch,
+        "arch": "win64" if (cfg.arch == "win32" and runner.is_wow64) else cfg.arch,
         "product_id": cfg.product_id,
         "runner_name": runner.name,
         "runner_bin": str(runner.wine_bin),
         "runner_version": runner.version_raw,
+        "winetricks_applied": (
+            winetricks_applied
+            if winetricks_applied is not None
+            else bool(existing.get("winetricks_applied", False))
+        ),
+        "webview2_installed": (
+            webview2_installed
+            if webview2_installed is not None
+            else bool(existing.get("webview2_installed", False))
+        ),
         "updated_at": datetime.now(timezone.utc).isoformat(),
     }
     state_file.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
     return state_file
+
+
+def detect_prefix_arch(prefix_path: Path) -> Optional[str]:
+    """Detect the existing Wine prefix architecture from state or system.reg."""
+    state = read_prefix_state(prefix_path)
+    if state and state.get("arch") in ("win64", "win32"):
+        return state["arch"]
+    sys_reg = prefix_path / "system.reg"
+    if sys_reg.is_file():
+        head = sys_reg.read_text(encoding="utf-8", errors="ignore")[:512]
+        if "#arch=win64" in head:
+            return "win64"
+        if "#arch=win32" in head:
+            return "win32"
+    return None
 
 
 def read_prefix_state(prefix_path: Path) -> Optional[dict]:
@@ -119,15 +150,24 @@ def init_prefix(
     print("Applying Office 365 compatibility registry patches ...")
     apply_registry_patches(cfg, runner)
 
+    winetricks_ok = False
+    webview2_ok = False
     if not skip_winetricks:
         verbs = list(cfg.winetricks_verbs)
         if cfg.enable_webview2 and "webview2" not in verbs:
             verbs.append("webview2")
         run_winetricks(cfg, runner, verbs)
+        winetricks_ok = True
+        webview2_ok = "webview2" in verbs
         # Re-apply registry patches so winetricks does not clobber our overrides
         apply_registry_patches(cfg, runner)
 
-    write_prefix_state(cfg, runner)
+    write_prefix_state(
+        cfg,
+        runner,
+        winetricks_applied=winetricks_ok,
+        webview2_installed=webview2_ok,
+    )
     return cfg.prefix_path
 
 

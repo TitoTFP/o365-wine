@@ -17,8 +17,15 @@ from .dlls import find_installed_apps
 from .doctor import run_doctor
 from .installer import install_office_odt
 from .launcher import launch_app, launch_exe, launch_tool
-from .prefix import init_prefix, read_prefix_state, repair_prefix, run_winetricks
-from .registry import inspect_registry_patches
+from .prefix import (
+    detect_prefix_arch,
+    init_prefix,
+    read_prefix_state,
+    repair_prefix,
+    run_winetricks,
+    write_prefix_state,
+)
+from .registry import apply_registry_patches, inspect_registry_patches
 from .runners import RUNNER_SOURCES, detect_runners, install_managed_runner, select_runner
 
 
@@ -115,14 +122,29 @@ def cmd_runner(cfg: Config, args: argparse.Namespace) -> int:
     return 1
 
 
+def _validate_prefix_arch(cfg: Config, runner) -> Optional[str]:
+    existing_arch = detect_prefix_arch(cfg.prefix_path)
+    effective_arch = "win64" if (cfg.arch == "win32" and runner.is_wow64) else cfg.arch
+    if existing_arch and existing_arch != effective_arch:
+        return (
+            f"Prefix {cfg.prefix_path} already exists with arch '{existing_arch}', "
+            f"which conflicts with requested '{effective_arch}'. "
+            "Use a separate --prefix or remove the existing prefix first."
+        )
+    return None
+
+
 def cmd_init(cfg: Config, args: argparse.Namespace) -> int:
     if args.arch:
         cfg.arch = args.arch
     if args.webview2:
         cfg.enable_webview2 = True
     runner = _require_runner(cfg, override=args.runner)
-    save_config(cfg)
+    if err := _validate_prefix_arch(cfg, runner):
+        print(f"Error: {err}", file=sys.stderr)
+        return 1
     init_prefix(cfg, runner, skip_winetricks=args.skip_winetricks)
+    save_config(cfg)
     print(f"Prefix ready at {cfg.prefix_path}")
     return 0
 
@@ -144,18 +166,34 @@ def cmd_install(cfg: Config, args: argparse.Namespace) -> int:
         cfg.enable_webview2 = True
 
     runner = _require_runner(cfg, override=args.runner)
+    if err := _validate_prefix_arch(cfg, runner):
+        print(f"Error: {err}", file=sys.stderr)
+        return 1
+
+    state = read_prefix_state(cfg.prefix_path)
+    needs_init = state is None or (
+        not args.skip_winetricks and not state.get("winetricks_applied", False)
+    )
+    if needs_init:
+        init_prefix(cfg, runner, skip_winetricks=args.skip_winetricks)
+    elif cfg.enable_webview2 and not args.skip_winetricks and not state.get("webview2_installed", False):
+        run_winetricks(cfg, runner, ["webview2"])
+        apply_registry_patches(cfg, runner)
+        write_prefix_state(cfg, runner, webview2_installed=True)
+
     save_config(cfg)
 
-    if not cfg.prefix_path.is_dir() or not (cfg.prefix_path / "user.reg").is_file():
-        init_prefix(cfg, runner, skip_winetricks=args.skip_winetricks)
-
     installer_path = Path(args.installer) if args.installer else None
-    dll_result = install_office_odt(
-        cfg,
-        runner,
-        installer_override=installer_path,
-        download_only=args.download_only,
-    )
+    try:
+        dll_result = install_office_odt(
+            cfg,
+            runner,
+            installer_override=installer_path,
+            download_only=args.download_only,
+        )
+    except (ValueError, FileNotFoundError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
 
     if args.download_only:
         print(f"Office 365 files downloaded to {cfg.odt_dir}")
