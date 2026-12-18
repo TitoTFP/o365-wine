@@ -4,10 +4,76 @@ from __future__ import annotations
 
 import subprocess
 from pathlib import Path
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 from .config import Config, PRODUCT_PRESETS
 from .runners import WineRunner, build_wine_env
+
+# Bundled Office 365 Click-to-Run spellchecker lexicons in Office16\PROOF\.
+# Under Wine, Click-to-Run's virtualized MSI component table (vreg.dat) is not
+# registered into HKLM\Software\Classes\Installer\Components, so Word falls back
+# to HKCU\Software\Microsoft\Shared Tools\Proofing Tools\1.0\Override\<lang>
+# (reading DLL64/LEX64 on 64-bit Office and DLL/LEX on 32-bit Office).
+PROOFING_LEXICONS: tuple[tuple[str, str], ...] = (
+    ("en-US", "MSSP7EN.LEX"),
+    ("es-ES", "MSSP7ES.LEX"),
+    ("fr-FR", "MSSP7FR.LEX"),
+)
+
+
+def _proofing_override_lines(cfg: Config) -> List[str]:
+    is_32 = cfg.arch in ("win32", "32")
+    pf_candidates = ("Program Files (x86)", "Program Files") if is_32 else ("Program Files", "Program Files (x86)")
+    pf_name = pf_candidates[0]
+    proof_dir_host = cfg.prefix_path / "drive_c" / pf_name / "Microsoft Office" / "root" / "Office16" / "PROOF"
+    for candidate_pf in pf_candidates:
+        candidate_dir = cfg.prefix_path / "drive_c" / candidate_pf / "Microsoft Office" / "root" / "Office16" / "PROOF"
+        if candidate_dir.is_dir():
+            pf_name = candidate_pf
+            proof_dir_host = candidate_dir
+            is_32 = candidate_pf == "Program Files (x86)"
+            break
+
+    proof_dir_win = f"C:\\\\{pf_name}\\\\Microsoft Office\\\\root\\\\Office16\\\\PROOF"
+    dll_win = f"{proof_dir_win}\\\\msspell7.dll"
+
+    if proof_dir_host.is_dir():
+        if not (proof_dir_host / "msspell7.dll").is_file():
+            return []
+        lexicons = [
+            (lang, lex)
+            for lang, lex in PROOFING_LEXICONS
+            if (proof_dir_host / lex).is_file()
+        ]
+    else:
+        lexicons = list(PROOFING_LEXICONS)
+
+    if not lexicons:
+        return []
+
+    lines: List[str] = [
+        "; Register bundled Office 365 Click-to-Run spellcheckers so Word enables proofing without Missing Proofing Tools banner",
+    ]
+    for lang, lex in lexicons:
+        lex_win = f"{proof_dir_win}\\\\{lex}"
+        lines.append(
+            f"[HKEY_CURRENT_USER\\Software\\Microsoft\\Shared Tools\\Proofing Tools\\1.0\\Override\\{lang}]"
+        )
+        lines.append(f'"DLL"="{dll_win}"')
+        lines.append(f'"LEX"="{lex_win}"')
+        if not is_32:
+            lines.append(f'"DLL64"="{dll_win}"')
+            lines.append(f'"LEX64"="{lex_win}"')
+        lines.append("")
+    return lines
+
+
+def generate_proofing_registry(cfg: Config) -> Optional[str]:
+    """Generate a standalone .reg patch registering bundled Office 365 proofing tools."""
+    body = _proofing_override_lines(cfg)
+    if not body:
+        return None
+    return "\n".join(["Windows Registry Editor Version 5.00", "", *body])
 
 
 def generate_compat_registry(cfg: Config) -> str:
@@ -139,6 +205,7 @@ def generate_compat_registry(cfg: Config) -> str:
             '"Segoe UI"="Liberation Sans"',
             '"Consolas"="Liberation Mono"',
             "",
+            *_proofing_override_lines(cfg),
         ]
     )
 
@@ -183,10 +250,15 @@ def inspect_registry_patches(prefix_path: Path) -> Dict[str, bool]:
             "vnext_licensing": False,
             "hw_accel_disabled": False,
             "msptls_msi_registered": "DCACC5CDCA7A3DF4F90749455BED1516" in sys_content,
+            "proofing_tools": False,
             "font_smoothing": False,
         }
 
     content = user_reg.read_text(encoding="utf-8", errors="ignore")
+    has_proofing = (
+        "Proofing Tools\\\\1.0\\\\Override" in content
+        or "Proofing Tools\\1.0\\Override" in content
+    )
     return {
         "wam_disabled": "DisableAADWAM" in content and "DisableMSAWAM" in content,
         "oneauth_broker_disabled": "DisableBrokerForOneAuth" in content,
@@ -194,5 +266,6 @@ def inspect_registry_patches(prefix_path: Path) -> Dict[str, bool]:
         "vnext_licensing": "LicensingNext" in content,
         "hw_accel_disabled": '"DisableHardwareAcceleration"=dword:00000001' in content,
         "msptls_msi_registered": "DCACC5CDCA7A3DF4F90749455BED1516" in sys_content,
+        "proofing_tools": has_proofing,
         "font_smoothing": "FontSmoothingType" in content,
     }

@@ -33,6 +33,9 @@ class TestRegistryAndDlls(unittest.TestCase):
         self.assertIn('"TestGate.DisableBrokerForOneAuth"="true"', reg)
         self.assertIn('"CG.EnableOneAuthChangeGates"="true"', reg)
         self.assertIn("DCACC5CDCA7A3DF4F90749455BED1516", reg)
+        self.assertIn("Proofing Tools\\1.0\\Override\\en-US", reg)
+        self.assertIn('"DLL64"="C:\\\\Program Files\\\\Microsoft Office\\\\root\\\\Office16\\\\PROOF\\\\msspell7.dll"', reg)
+        self.assertIn('"LEX64"="C:\\\\Program Files\\\\Microsoft Office\\\\root\\\\Office16\\\\PROOF\\\\MSSP7EN.LEX"', reg)
         self.assertIn('"Calibri"="Carlito"', reg)
 
         cfg_d2d = Config(disable_direct2d=True)
@@ -102,6 +105,22 @@ class TestRegistryAndDlls(unittest.TestCase):
             self.assertIn("C2R64.dll", res.copied)
             self.assertFalse(dangling.is_symlink())
             self.assertEqual(dangling.read_bytes(), b"MZ-real-c2r64")
+
+    def test_sync_mirrors_vfs_proof_directory(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            prefix = Path(tmp)
+            c2r = prefix / "drive_c/Program Files/Common Files/Microsoft Shared/ClickToRun"
+            office16 = prefix / "drive_c/Program Files/Microsoft Office/root/Office16"
+            vfs_proof = prefix / "drive_c/Program Files/Microsoft Office/root/vfs/ProgramFilesCommonX64/Microsoft Shared/PROOF"
+            c2r.mkdir(parents=True)
+            office16.mkdir(parents=True)
+            vfs_proof.mkdir(parents=True)
+            (vfs_proof / "MSLID.DLL").write_bytes(b"MZ")
+
+            sync_click_to_run_dlls(prefix)
+            mirrored = prefix / "drive_c/Program Files/Common Files/Microsoft Shared/PROOF"
+            self.assertTrue(mirrored.is_symlink())
+            self.assertEqual(mirrored.resolve(), vfs_proof.resolve())
 
 
 if __name__ == "__main__":

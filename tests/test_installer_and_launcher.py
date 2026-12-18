@@ -93,6 +93,46 @@ class TestInstallerAndLauncher(unittest.TestCase):
                 self.assertEqual(rc, 0)
                 self.assertEqual(run_mock.call_count, 1)
 
+    def test_launch_app_heals_missing_proofing_override(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            prefix = Path(tmp) / "prefix"
+            office_dir = prefix / "drive_c" / "Program Files" / "Microsoft Office" / "root" / "Office16"
+            proof_dir = office_dir / "PROOF"
+            proof_dir.mkdir(parents=True)
+            (office_dir / "WINWORD.EXE").write_bytes(b"MZ")
+            (proof_dir / "msspell7.dll").write_bytes(b"MZ")
+            (proof_dir / "MSSP7EN.LEX").write_bytes(b"LEX")
+            user_reg = prefix / "user.reg"
+            user_reg.write_text("[Software\\\\Microsoft\\\\Office\\\\16.0]\n", encoding="utf-8")
+
+            cfg = Config(prefix=str(prefix), disable_hw_acceleration=True)
+            runner = WineRunner(
+                name="wine-12.0-rc2-o365-wow64",
+                kind="managed",
+                bin_dir=Path(tmp),
+                wine_bin=Path(tmp) / "wine",
+            )
+            fake_proc = mock.Mock(returncode=0)
+            with mock.patch("o365_wine.launcher.subprocess.run", return_value=fake_proc) as run_mock:
+                rc = launch_app(cfg, runner, "word")
+                self.assertEqual(rc, 0)
+                self.assertEqual(run_mock.call_count, 2)
+                regedit_cmd = run_mock.call_args_list[0].args[0]
+                self.assertIn("regedit", regedit_cmd)
+                reg_content = (prefix / "o365-wine-proofing.reg").read_text(encoding="utf-8")
+                self.assertIn("Override\\en-US", reg_content)
+                self.assertNotIn("Override\\es-ES", reg_content)
+
+            # Once present in user.reg, regedit is not invoked again.
+            user_reg.write_text(
+                "[Software\\\\Microsoft\\\\Shared Tools\\\\Proofing Tools\\\\1.0\\\\Override\\\\en-US]\n",
+                encoding="utf-8",
+            )
+            with mock.patch("o365_wine.launcher.subprocess.run", return_value=fake_proc) as run_mock:
+                rc = launch_app(cfg, runner, "word")
+                self.assertEqual(rc, 0)
+                self.assertEqual(run_mock.call_count, 1)
+
     def test_launch_powerpoint_with_file_uses_warm_ipc_handoff(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             prefix = Path(tmp) / "prefix"
