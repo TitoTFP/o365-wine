@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 from .config import Config, PRODUCT_PRESETS
-from .runners import WineRunner, build_wine_env
+from .runners import WineRunner, build_wine_env, wait_for_wineserver
 
 # Bundled Office 365 Click-to-Run spellchecker lexicons in Office16\PROOF\.
 # Under Wine, Click-to-Run's virtualized MSI component table (vreg.dat) is not
@@ -268,8 +268,7 @@ def apply_registry_patches(cfg: Config, runner: WineRunner) -> Path:
         env=env,
         check=True,
     )
-    if runner.wineserver_bin:
-        subprocess.run([str(runner.wineserver_bin), "-w"], env=env, check=False)
+    wait_for_wineserver(runner, env)
     return reg_file
 
 

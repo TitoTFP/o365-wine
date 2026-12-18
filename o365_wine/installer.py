@@ -13,7 +13,7 @@ from xml.sax.saxutils import escape
 from .config import Config
 from .dlls import DllSyncResult, sync_click_to_run_dlls
 from .registry import apply_registry_patches
-from .runners import WineRunner, build_wine_env
+from .runners import WineRunner, build_wine_env, wait_for_wineserver
 
 ODT_DOWNLOAD_PAGE = "https://www.microsoft.com/en-us/download/details.aspx?id=49117"
 ODT_URL_REGEX = re.compile(
@@ -123,8 +123,7 @@ def download_and_extract_odt(
             env=env,
             check=True,
         )
-        if runner.wineserver_bin:
-            subprocess.run([str(runner.wineserver_bin), "-w"], env=env, check=False)
+        wait_for_wineserver(runner, env)
 
     if not setup_exe.is_file():
         raise RuntimeError(
@@ -183,8 +182,7 @@ def install_office_odt(
             check=True,
         )
 
-    if runner.wineserver_bin:
-        subprocess.run([str(runner.wineserver_bin), "-w"], env=env, check=False)
+    wait_for_wineserver(runner, env)
 
     print("Applying post-install registry patches and Click-to-Run DLL shim ...")
     apply_registry_patches(cfg, runner)

@@ -256,6 +256,44 @@ def build_wine_env(
     return env
 
 
+def wait_for_wineserver(
+    runner: WineRunner,
+    env: Dict[str, str],
+    timeout: int = 15,
+) -> None:
+    """Wait for wineserver to exit, shutting down lingering background services on timeout.
+
+    Office Click-to-Run registers a persistent background service (`OfficeClickToRun.exe /service`)
+    that keeps `wineserver -w` blocked indefinitely after installation or regedit. Falling back to
+    `wineserver -k` flushes registry changes and unblocks subsequent steps.
+    """
+    if not runner.wineserver_bin:
+        return
+    try:
+        subprocess.run(
+            [str(runner.wineserver_bin), "-w"],
+            env=env,
+            check=False,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired:
+        try:
+            subprocess.run(
+                [str(runner.wineserver_bin), "-k"],
+                env=env,
+                check=False,
+                timeout=10,
+            )
+            subprocess.run(
+                [str(runner.wineserver_bin), "-w"],
+                env=env,
+                check=False,
+                timeout=10,
+            )
+        except subprocess.TimeoutExpired:
+            pass
+
+
 def _safe_extract_tar(tar: tarfile.TarFile, dest: Path) -> None:
     dest_resolved = dest.resolve()
     for member in tar.getmembers():
