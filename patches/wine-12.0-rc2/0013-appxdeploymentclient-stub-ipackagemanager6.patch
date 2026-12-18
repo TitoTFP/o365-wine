@@ -1,0 +1,170 @@
+diff --git a/dlls/appxdeploymentclient/package.c b/dlls/appxdeploymentclient/package.c
+index 50dcb0f..b5ceb2d 100644
+--- a/dlls/appxdeploymentclient/package.c
++++ b/dlls/appxdeploymentclient/package.c
+@@ -22,10 +22,42 @@
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(appx);
+ 
++/* IPackageManager6: {0847e909-53cd-4e4f-832e-57d180f6e447} */
++static const GUID IID_IPackageManager6_local =
++    { 0x0847e909, 0x53cd, 0x4e4f, { 0x83, 0x2e, 0x57, 0xd1, 0x80, 0xf6, 0xe4, 0x47 } };
++
++typedef struct IPackageManager6Stub IPackageManager6Stub;
++typedef struct IPackageManager6StubVtbl
++{
++    HRESULT (WINAPI *QueryInterface)(IPackageManager6Stub *iface, REFIID iid, void **out);
++    ULONG (WINAPI *AddRef)(IPackageManager6Stub *iface);
++    ULONG (WINAPI *Release)(IPackageManager6Stub *iface);
++    HRESULT (WINAPI *GetIids)(IPackageManager6Stub *iface, ULONG *iid_count, IID **iids);
++    HRESULT (WINAPI *GetRuntimeClassName)(IPackageManager6Stub *iface, HSTRING *class_name);
++    HRESULT (WINAPI *GetTrustLevel)(IPackageManager6Stub *iface, TrustLevel *trust_level);
++    HRESULT (WINAPI *ProvisionPackageForAllUsersAsync)(IPackageManager6Stub *iface, HSTRING family_name, void **op);
++    HRESULT (WINAPI *AddPackageAsync)(IPackageManager6Stub *iface, void *uri, void *deps, DeploymentOptions options,
++                                      void *target_volume, void *opt_families, void *related_uris, void **op);
++    HRESULT (WINAPI *StagePackageAsync)(IPackageManager6Stub *iface, void *uri, void *deps, DeploymentOptions options,
++                                        void *target_volume, void *opt_families, void *related_uris, void **op);
++    HRESULT (WINAPI *RegisterPackageByFullNameAsync)(IPackageManager6Stub *iface, HSTRING family_name, void *deps,
++                                                     DeploymentOptions options, void *app_data_volume,
++                                                     void *opt_families, void **op);
++    HRESULT (WINAPI *RequestAddPackageAsync)(IPackageManager6Stub *iface, void *uri, void *deps,
++                                             DeploymentOptions options, void *target_volume, void *opt_families,
++                                             void *related_uris, void **op);
++} IPackageManager6StubVtbl;
++
++struct IPackageManager6Stub
++{
++    const IPackageManager6StubVtbl *lpVtbl;
++};
++
+ struct package_manager
+ {
+     IPackageManager IPackageManager_iface;
+     IPackageManager2 IPackageManager2_iface;
++    IPackageManager6Stub IPackageManager6_iface;
+     LONG ref;
+ };
+ 
+@@ -57,6 +89,13 @@ static HRESULT WINAPI package_manager_QueryInterface( IPackageManager *iface, RE
+         return S_OK;
+     }
+ 
++    if (IsEqualGUID( iid, &IID_IPackageManager6_local ))
++    {
++        *out = &impl->IPackageManager6_iface;
++        IInspectable_AddRef( *out );
++        return S_OK;
++    }
++
+     FIXME( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
+     *out = NULL;
+     return E_NOINTERFACE;
+@@ -392,6 +431,100 @@ static HRESULT WINAPI factory_GetTrustLevel( IActivationFactory *iface, TrustLev
+     return E_NOTIMPL;
+ }
+ 
++static inline struct package_manager *impl_from_IPackageManager6Stub( IPackageManager6Stub *iface )
++{
++    return CONTAINING_RECORD( iface, struct package_manager, IPackageManager6_iface );
++}
++
++static HRESULT WINAPI pm6_QueryInterface( IPackageManager6Stub *iface, REFIID iid, void **out )
++{
++    struct package_manager *impl = impl_from_IPackageManager6Stub( iface );
++    return IPackageManager_QueryInterface( &impl->IPackageManager_iface, iid, out );
++}
++
++static ULONG WINAPI pm6_AddRef( IPackageManager6Stub *iface )
++{
++    struct package_manager *impl = impl_from_IPackageManager6Stub( iface );
++    return IPackageManager_AddRef( &impl->IPackageManager_iface );
++}
++
++static ULONG WINAPI pm6_Release( IPackageManager6Stub *iface )
++{
++    struct package_manager *impl = impl_from_IPackageManager6Stub( iface );
++    return IPackageManager_Release( &impl->IPackageManager_iface );
++}
++
++static HRESULT WINAPI pm6_GetIids( IPackageManager6Stub *iface, ULONG *iid_count, IID **iids )
++{
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI pm6_GetRuntimeClassName( IPackageManager6Stub *iface, HSTRING *class_name )
++{
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI pm6_GetTrustLevel( IPackageManager6Stub *iface, TrustLevel *trust_level )
++{
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI pm6_ProvisionPackageForAllUsersAsync( IPackageManager6Stub *iface, HSTRING family_name, void **op )
++{
++    FIXME( "iface %p, family_name %s, op %p stub!\n", iface, debugstr_hstring(family_name), op );
++    if (op) *op = NULL;
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI pm6_AddPackageAsync( IPackageManager6Stub *iface, void *uri, void *deps, DeploymentOptions options,
++                                           void *target_volume, void *opt_families, void *related_uris, void **op )
++{
++    FIXME( "iface %p, uri %p, options %d, op %p stub!\n", iface, uri, options, op );
++    if (op) *op = NULL;
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI pm6_StagePackageAsync( IPackageManager6Stub *iface, void *uri, void *deps, DeploymentOptions options,
++                                             void *target_volume, void *opt_families, void *related_uris, void **op )
++{
++    FIXME( "iface %p, uri %p, options %d, op %p stub!\n", iface, uri, options, op );
++    if (op) *op = NULL;
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI pm6_RegisterPackageByFullNameAsync( IPackageManager6Stub *iface, HSTRING family_name, void *deps,
++                                                          DeploymentOptions options, void *app_data_volume,
++                                                          void *opt_families, void **op )
++{
++    FIXME( "iface %p, family_name %s, options %d, op %p stub!\n", iface, debugstr_hstring(family_name), options, op );
++    if (op) *op = NULL;
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI pm6_RequestAddPackageAsync( IPackageManager6Stub *iface, void *uri, void *deps,
++                                                  DeploymentOptions options, void *target_volume, void *opt_families,
++                                                  void *related_uris, void **op )
++{
++    FIXME( "iface %p, uri %p, options %d, op %p stub!\n", iface, uri, options, op );
++    if (op) *op = NULL;
++    return E_NOTIMPL;
++}
++
++static const IPackageManager6StubVtbl package_manager6_vtbl =
++{
++    pm6_QueryInterface,
++    pm6_AddRef,
++    pm6_Release,
++    pm6_GetIids,
++    pm6_GetRuntimeClassName,
++    pm6_GetTrustLevel,
++    pm6_ProvisionPackageForAllUsersAsync,
++    pm6_AddPackageAsync,
++    pm6_StagePackageAsync,
++    pm6_RegisterPackageByFullNameAsync,
++    pm6_RequestAddPackageAsync,
++};
++
+ static HRESULT WINAPI factory_ActivateInstance( IActivationFactory *iface, IInspectable **instance )
+ {
+     struct package_manager *impl;
+@@ -406,6 +539,7 @@ static HRESULT WINAPI factory_ActivateInstance( IActivationFactory *iface, IInsp
+ 
+     impl->IPackageManager_iface.lpVtbl = &package_manager_vtbl;
+     impl->IPackageManager2_iface.lpVtbl = &package_manager2_vtbl;
++    impl->IPackageManager6_iface.lpVtbl = &package_manager6_vtbl;
+     impl->ref = 1;
+ 
+     *instance = (IInspectable *)&impl->IPackageManager_iface;
