@@ -15,10 +15,24 @@ from .registry import generate_proofing_registry, has_complete_proofing_override
 from .runners import WineRunner, build_wine_env
 
 
-def _is_powerpoint_main_window_title(wmctrl_line: str) -> bool:
-    """Return True if a `wmctrl -l` line is PowerPoint's main window (not splash or modal dialog)."""
+def _parse_wmctrl_line(wmctrl_line: str, with_pid: bool = False) -> tuple[Optional[int], str]:
+    """Parse a `wmctrl -l` or `wmctrl -lp` line into (pid, title)."""
+    if with_pid:
+        parts = wmctrl_line.strip().split(None, 4)
+        if len(parts) == 5:
+            try:
+                pid = int(parts[2])
+            except ValueError:
+                pid = None
+            return pid, parts[4].strip()
     parts = wmctrl_line.strip().split(None, 3)
     title = parts[3].strip() if len(parts) == 4 else wmctrl_line.strip()
+    return None, title
+
+
+def _is_powerpoint_main_window_title(wmctrl_line: str, with_pid: bool = False) -> bool:
+    """Return True if a `wmctrl` line is PowerPoint's main window (not splash or modal dialog)."""
+    _pid, title = _parse_wmctrl_line(wmctrl_line, with_pid=with_pid)
     if not title:
         return False
     return title == "PowerPoint" or (
@@ -26,14 +40,36 @@ def _is_powerpoint_main_window_title(wmctrl_line: str) -> bool:
     )
 
 
-def _has_powerpoint_window(env: Dict[str, str]) -> Optional[bool]:
-    """Return True if a PowerPoint main window is open, False if none, or None if wmctrl is unavailable."""
+def _powerpoint_pids(prefix_path: Path) -> set[int]:
+    """Return the set of Linux PIDs for POWERPNT.EXE processes in this Wine prefix."""
+    proc_root = Path("/proc")
+    if not proc_root.is_dir():
+        return set()
+    prefix_bytes = f"WINEPREFIX={prefix_path}".encode("utf-8", errors="ignore")
+    pids: set[int] = set()
+    for entry in proc_root.iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            cmdline = (entry / "cmdline").read_bytes()
+            if b"powerpnt.exe" not in cmdline.lower():
+                continue
+            environ = (entry / "environ").read_bytes()
+            if prefix_bytes in environ:
+                pids.add(int(entry.name))
+        except OSError:
+            continue
+    return pids
+
+
+def _has_powerpoint_window(env: Dict[str, str], pids: Optional[set[int]] = None) -> Optional[bool]:
+    """Return True if a PowerPoint main window is open (matching `pids` when given), False if none, or None if wmctrl is unavailable."""
     wmctrl = shutil.which("wmctrl")
     if not wmctrl or not (env.get("DISPLAY") or os.environ.get("DISPLAY")):
         return None
     try:
         res = subprocess.run(
-            [wmctrl, "-l"],
+            [wmctrl, "-lp"],
             env=env,
             capture_output=True,
             text=True,
@@ -44,28 +80,19 @@ def _has_powerpoint_window(env: Dict[str, str]) -> Optional[bool]:
         return None
     if res.returncode != 0:
         return None
-    return any(_is_powerpoint_main_window_title(line) for line in (res.stdout or "").splitlines())
+    for line in (res.stdout or "").splitlines():
+        if not _is_powerpoint_main_window_title(line, with_pid=True):
+            continue
+        pid, _title = _parse_wmctrl_line(line, with_pid=True)
+        if pids is not None and pid is not None and pid > 0 and pid not in pids:
+            continue
+        return True
+    return False
 
 
 def _is_powerpoint_running(prefix_path: Path) -> bool:
     """Return True if a POWERPNT.EXE process is already running in this Wine prefix."""
-    proc_root = Path("/proc")
-    if not proc_root.is_dir():
-        return False
-    prefix_bytes = f"WINEPREFIX={prefix_path}".encode("utf-8", errors="ignore")
-    for entry in proc_root.iterdir():
-        if not entry.name.isdigit():
-            continue
-        try:
-            cmdline = (entry / "cmdline").read_bytes()
-            if b"powerpnt.exe" not in cmdline.lower():
-                continue
-            environ = (entry / "environ").read_bytes()
-            if prefix_bytes in environ:
-                return True
-        except OSError:
-            continue
-    return False
+    return bool(_powerpoint_pids(prefix_path))
 
 
 def _wait_for_powerpoint_teardown(
@@ -79,21 +106,23 @@ def _wait_for_powerpoint_teardown(
     stays in /proc for ~2-3s flushing state. Reopening a .pptx during that window would mistake
     the exiting process for a live instance and cold-start with a file argument (0x1e10a420 crash).
     """
-    if not _is_powerpoint_running(prefix_path):
+    pids = _powerpoint_pids(prefix_path)
+    if not pids:
         return False
-    has_win = _has_powerpoint_window(env)
+    has_win = _has_powerpoint_window(env, pids=pids)
     if has_win is not False:
         return True
 
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         time.sleep(0.2)
-        if not _is_powerpoint_running(prefix_path):
+        pids = _powerpoint_pids(prefix_path)
+        if not pids:
             return False
-        has_win = _has_powerpoint_window(env)
+        has_win = _has_powerpoint_window(env, pids=pids)
         if has_win is not False:
             return True
-    return _is_powerpoint_running(prefix_path)
+    return bool(_powerpoint_pids(prefix_path))
 
 
 def _wait_for_powerpoint_main_window(
