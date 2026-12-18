@@ -54,7 +54,7 @@ class WineRunner:
     @property
     def is_wow64(self) -> bool:
         """True for Wine WoW64 builds that reject WINEARCH=win32 and run 32-bit apps in win64 prefixes."""
-        return "wow64" in self.name.lower()
+        return "wow64" in self.name.lower() or "wow64" in str(self.wine_bin).lower()
 
 
 def parse_wine_version(output: str) -> Tuple[int, int]:
