@@ -94,10 +94,16 @@ def download_and_extract_odt(
     else:
         url = resolve_odt_download_url()
         odt_archive = cfg.odt_dir / "officedeploymenttool.exe"
+        part_path = cfg.odt_dir / "officedeploymenttool.exe.part"
         print(f"Downloading Office Deployment Tool from {url} ...")
         req = urllib.request.Request(url, headers={"User-Agent": "o365-wine/0.1.0"})
-        with urllib.request.urlopen(req, timeout=120) as resp, open(odt_archive, "wb") as out:
-            shutil.copyfileobj(resp, out)
+        try:
+            with urllib.request.urlopen(req, timeout=120) as resp, open(part_path, "wb") as out:
+                shutil.copyfileobj(resp, out)
+            part_path.replace(odt_archive)
+        except BaseException:
+            part_path.unlink(missing_ok=True)
+            raise
 
     # Try cabextract first (fastest, pure Linux), fallback to Wine self-extraction
     cabextract = shutil.which("cabextract")

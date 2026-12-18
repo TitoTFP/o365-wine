@@ -37,10 +37,16 @@ def resolve_winetricks(cache_dir: Path, auto_download: bool = True) -> Optional[
 
     cache_dir.mkdir(parents=True, exist_ok=True)
     print(f"Downloading standalone winetricks to {cached} ...")
+    part_path = cache_dir / "winetricks.part"
     req = urllib.request.Request(WINETRICKS_RAW_URL, headers={"User-Agent": "o365-wine/0.1.0"})
-    with urllib.request.urlopen(req, timeout=60) as resp, open(cached, "wb") as out:
-        shutil.copyfileobj(resp, out)
-    cached.chmod(cached.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp, open(part_path, "wb") as out:
+            shutil.copyfileobj(resp, out)
+        part_path.chmod(part_path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+        part_path.replace(cached)
+    except BaseException:
+        part_path.unlink(missing_ok=True)
+        raise
     return cached
 
 

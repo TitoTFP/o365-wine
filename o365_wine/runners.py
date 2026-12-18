@@ -322,9 +322,15 @@ def install_managed_runner(
     archive_path = cache_dir / asset_name
     if not archive_path.is_file():
         print(f"Downloading {asset_name} from {download_url} ...")
+        part_path = cache_dir / f"{asset_name}.part"
         req = urllib.request.Request(download_url, headers={"User-Agent": "o365-wine/0.1.0"})
-        with urllib.request.urlopen(req, timeout=300) as resp, open(archive_path, "wb") as out:
-            shutil.copyfileobj(resp, out)
+        try:
+            with urllib.request.urlopen(req, timeout=300) as resp, open(part_path, "wb") as out:
+                shutil.copyfileobj(resp, out)
+            os.replace(part_path, archive_path)
+        except BaseException:
+            part_path.unlink(missing_ok=True)
+            raise
 
     print(f"Extracting {asset_name} into {runners_dir} ...")
     before = {p.name for p in runners_dir.iterdir()} if runners_dir.is_dir() else set()
