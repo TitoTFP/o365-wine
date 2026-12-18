@@ -56,6 +56,22 @@ class TestInstallScript(unittest.TestCase):
                 1,
             )
 
+    def test_appends_when_local_bin_only_in_comment(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            bashrc = home / ".bashrc"
+            bashrc.write_text(
+                '# export PATH="$HOME/.local/bin:$PATH"\n',
+                encoding="utf-8",
+            )
+            self._run_install(home, shell="/bin/bash")
+            lines = [
+                ln.strip()
+                for ln in bashrc.read_text(encoding="utf-8").splitlines()
+                if ln.strip() and not ln.strip().startswith("#")
+            ]
+            self.assertIn('export PATH="$HOME/.local/bin:$PATH"', lines)
+
     def test_persists_path_for_fish_on_cachyos(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)

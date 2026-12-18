@@ -33,7 +33,7 @@ _append_path_if_missing() {
   local rc_file="$1"
   local line="$2"
   mkdir -p "$(dirname "${rc_file}")"
-  if [[ -f "${rc_file}" ]] && grep -Fq '.local/bin' "${rc_file}"; then
+  if [[ -f "${rc_file}" ]] && grep -Eq '^[[:space:]]*[^#]*\.local/bin' "${rc_file}"; then
     return 1
   fi
   {
