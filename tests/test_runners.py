@@ -85,6 +85,16 @@ class TestRunners(unittest.TestCase):
         self.assertTrue(env["PATH"].startswith("/opt/wine10/bin:"))
         self.assertIn("riched20=n,b", env["WINEDLLOVERRIDES"])
 
+        # WoW64 runner should force WINEARCH=win64 even when cfg.arch == win32
+        wow64_runner = WineRunner(
+            name="wine-12.0-rc2-amd64-wow64",
+            kind="managed",
+            bin_dir=Path("/opt/wine12/bin"),
+            wine_bin=Path("/opt/wine12/bin/wine"),
+        )
+        env_wow64 = build_wine_env(Config(prefix="/tmp/my-o365", arch="win32"), wow64_runner)
+        self.assertEqual(env_wow64["WINEARCH"], "win64")
+
 
 if __name__ == "__main__":
     unittest.main()

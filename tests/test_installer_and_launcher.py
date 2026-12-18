@@ -41,6 +41,7 @@ class TestInstallerAndLauncher(unittest.TestCase):
 
         props = {p.attrib["Name"]: p.attrib["Value"] for p in root.findall("Property")}
         self.assertEqual(props["SharedComputerLicensing"], "1")
+        self.assertEqual(props["FORCEAPPSHUTDOWN"], "FALSE")
 
     def test_linux_to_wine_path(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
