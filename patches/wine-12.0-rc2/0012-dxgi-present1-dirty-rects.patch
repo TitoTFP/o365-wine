@@ -1,0 +1,172 @@
+diff --git a/dlls/dxgi/dxgi_private.h b/dlls/dxgi/dxgi_private.h
+index 6ecd575..c5688a9 100644
+--- a/dlls/dxgi/dxgi_private.h
++++ b/dlls/dxgi/dxgi_private.h
+@@ -178,6 +178,7 @@ struct d3d11_swapchain
+     LONG refcount;
+     struct wined3d_private_store private_store;
+     struct wined3d_swapchain *wined3d_swapchain;
++    struct wined3d_device *wined3d_device;
+     struct wined3d_swapchain_state_parent state_parent;
+     IWineDXGIDevice *device;
+     IWineDXGIFactory *factory;
+@@ -186,6 +187,7 @@ struct d3d11_swapchain
+     IDXGIOutput *target;
+     LONG present_count;
+     LONG in_set_fullscreen_state;
++    BOOL has_previous_frame;
+ };
+ 
+ HRESULT d3d11_swapchain_init(struct d3d11_swapchain *swapchain, struct dxgi_device *device,
+diff --git a/dlls/dxgi/swapchain.c b/dlls/dxgi/swapchain.c
+index 283c18d..3c90ac1 100644
+--- a/dlls/dxgi/swapchain.c
++++ b/dlls/dxgi/swapchain.c
+@@ -348,7 +348,10 @@ static HRESULT d3d11_swapchain_present(struct d3d11_swapchain *swapchain,
+     if (hr == WINED3DOK_PRESENT_OCCLUDED)
+         return DXGI_STATUS_OCCLUDED;
+     if (SUCCEEDED(hr))
++    {
+         InterlockedIncrement(&swapchain->present_count);
++        swapchain->has_previous_frame = TRUE;
++    }
+     return hr;
+ }
+ 
+@@ -598,6 +601,7 @@ static HRESULT STDMETHODCALLTYPE d3d11_swapchain_ResizeBuffers(IDXGISwapChain4 *
+      * and therefore they are not actually holding a reference to the wined3d
+      * swapchain, and will not do anything with it when they are destroyed. */
+     d3d11_swapchain_create_d3d11_textures(swapchain, swapchain->device, &wined3d_desc);
++    swapchain->has_previous_frame = FALSE;
+     wined3d_mutex_unlock();
+ 
+     return hr;
+@@ -743,6 +747,15 @@ static HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetCoreWindow(IDXGISwapChain4 *
+     return DXGI_ERROR_INVALID_CALL;
+ }
+ 
++static void STDMETHODCALLTYPE dxgi_scroll_tmp_destroyed(void *parent)
++{
++}
++
++static const struct wined3d_parent_ops dxgi_scroll_tmp_parent_ops =
++{
++    dxgi_scroll_tmp_destroyed,
++};
++
+ static HRESULT STDMETHODCALLTYPE d3d11_swapchain_Present1(IDXGISwapChain4 *iface,
+         UINT sync_interval, UINT flags, const DXGI_PRESENT_PARAMETERS *present_parameters)
+ {
+@@ -751,8 +764,101 @@ static HRESULT STDMETHODCALLTYPE d3d11_swapchain_Present1(IDXGISwapChain4 *iface
+     TRACE("iface %p, sync_interval %u, flags %#x, present_parameters %p.\n",
+             iface, sync_interval, flags, present_parameters);
+ 
+-    if (present_parameters)
+-        FIXME("Ignored present parameters %p.\n", present_parameters);
++    if (present_parameters && !(flags & DXGI_PRESENT_TEST) && swapchain->has_previous_frame)
++    {
++        BOOL has_dirty = present_parameters->DirtyRectsCount && present_parameters->pDirtyRects;
++        BOOL has_scroll = present_parameters->pScrollRect && present_parameters->pScrollOffset;
++
++        if (has_dirty || has_scroll)
++        {
++            struct wined3d_swapchain_desc desc;
++
++            wined3d_mutex_lock();
++            wined3d_swapchain_get_desc(swapchain->wined3d_swapchain, &desc);
++            if (desc.backbuffer_count >= 2 && swapchain->wined3d_device)
++            {
++                struct wined3d_texture *curr = wined3d_swapchain_get_back_buffer(swapchain->wined3d_swapchain, 0);
++                struct wined3d_texture *prev = wined3d_swapchain_get_back_buffer(
++                        swapchain->wined3d_swapchain, desc.backbuffer_count - 1);
++                struct wined3d_device_context *ctx = wined3d_device_get_immediate_context(swapchain->wined3d_device);
++
++                if (curr && prev && ctx)
++                {
++                    struct wined3d_resource *curr_res = wined3d_texture_get_resource(curr);
++                    struct wined3d_resource *prev_res = wined3d_texture_get_resource(prev);
++                    LONG width = (LONG)desc.backbuffer_width;
++                    LONG height = (LONG)desc.backbuffer_height;
++                    UINT i;
++
++                    if (has_scroll)
++                    {
++                        const RECT *dst = present_parameters->pScrollRect;
++                        LONG dx = present_parameters->pScrollOffset->x;
++                        LONG dy = present_parameters->pScrollOffset->y;
++                        LONG dst_l = max(0, dst->left);
++                        LONG dst_t = max(0, dst->top);
++                        LONG dst_r = min(width, dst->right);
++                        LONG dst_b = min(height, dst->bottom);
++                        LONG src_l = dst_l - dx;
++                        LONG src_t = dst_t - dy;
++                        LONG src_r = dst_r - dx;
++                        LONG src_b = dst_b - dy;
++
++                        if (src_l < 0) { dst_l -= src_l; src_l = 0; }
++                        if (src_t < 0) { dst_t -= src_t; src_t = 0; }
++                        if (src_r > width) { dst_r -= (src_r - width); src_r = width; }
++                        if (src_b > height) { dst_b -= (src_b - height); src_b = height; }
++
++                        if ((dx || dy) && src_l < src_r && src_t < src_b)
++                        {
++                            struct wined3d_resource_desc tmp_desc;
++                            struct wined3d_texture *tmp_tex = NULL;
++                            struct wined3d_box src_box = { src_l, src_t, src_r, src_b, 0, 1 };
++                            struct wined3d_box tmp_box = { 0, 0, src_r - src_l, src_b - src_t, 0, 1 };
++
++                            wined3d_resource_get_desc(prev_res, &tmp_desc);
++                            tmp_desc.width = src_r - src_l;
++                            tmp_desc.height = src_b - src_t;
++                            tmp_desc.depth = 1;
++                            if (SUCCEEDED(wined3d_texture_create(swapchain->wined3d_device, &tmp_desc,
++                                    1, 1, 0, NULL, NULL, &dxgi_scroll_tmp_parent_ops, &tmp_tex)))
++                            {
++                                struct wined3d_resource *tmp_res = wined3d_texture_get_resource(tmp_tex);
++
++                                wined3d_device_context_copy_sub_resource_region(ctx,
++                                        tmp_res, 0, 0, 0, 0, prev_res, 0, &src_box, 0);
++                                wined3d_device_context_copy_sub_resource_region(ctx,
++                                        prev_res, 0, dst_l, dst_t, 0, tmp_res, 0, &tmp_box, 0);
++                                wined3d_texture_decref(tmp_tex);
++                            }
++                        }
++                    }
++
++                    if (has_dirty)
++                    {
++                        for (i = 0; i < present_parameters->DirtyRectsCount; ++i)
++                        {
++                            const RECT *r = &present_parameters->pDirtyRects[i];
++                            LONG left = max(0, r->left);
++                            LONG top = max(0, r->top);
++                            LONG right = min(width, r->right);
++                            LONG bottom = min(height, r->bottom);
++
++                            if (left < right && top < bottom)
++                            {
++                                struct wined3d_box box = { left, top, right, bottom, 0, 1 };
++                                wined3d_device_context_copy_sub_resource_region(ctx,
++                                        prev_res, 0, left, top, 0, curr_res, 0, &box, 0);
++                            }
++                        }
++                    }
++
++                    wined3d_device_context_copy_resource(ctx, curr_res, prev_res);
++                }
++            }
++            wined3d_mutex_unlock();
++        }
++    }
+ 
+     return d3d11_swapchain_present(swapchain, sync_interval, flags);
+ }
+@@ -1062,6 +1168,8 @@ HRESULT d3d11_swapchain_init(struct d3d11_swapchain *swapchain, struct dxgi_devi
+         return hr;
+     }
+     IWineDXGIDevice_AddRef(swapchain->device = &device->IWineDXGIDevice_iface);
++    swapchain->wined3d_device = device->wined3d_device;
++    swapchain->has_previous_frame = FALSE;
+ 
+     swapchain->IDXGISwapChain4_iface.lpVtbl = &d3d11_swapchain_vtbl;
+     swapchain->state_parent.ops = &d3d11_swapchain_state_parent_ops;

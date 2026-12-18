@@ -2,13 +2,82 @@
 
 from __future__ import annotations
 
+import os
+import shutil
 import subprocess
+import time
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence
 
 from .config import Config, OFFICE_APPS
 from .dlls import find_installed_apps
 from .runners import WineRunner, build_wine_env
+
+
+def _is_powerpoint_running(prefix_path: Path) -> bool:
+    """Return True if a POWERPNT.EXE process is already running in this Wine prefix."""
+    proc_root = Path("/proc")
+    if not proc_root.is_dir():
+        return False
+    prefix_bytes = f"WINEPREFIX={prefix_path}".encode("utf-8", errors="ignore")
+    for entry in proc_root.iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            cmdline = (entry / "cmdline").read_bytes()
+            if b"powerpnt.exe" not in cmdline.lower():
+                continue
+            environ = (entry / "environ").read_bytes()
+            if prefix_bytes in environ:
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def _wait_for_powerpoint_main_window(
+    proc: subprocess.Popen,
+    env: Dict[str, str],
+    timeout: float = 30.0,
+) -> bool:
+    """Wait until PowerPoint's main window (past the splash screen) is ready for IPC."""
+    wmctrl = shutil.which("wmctrl")
+    has_display = bool(env.get("DISPLAY") or os.environ.get("DISPLAY"))
+    use_wmctrl = bool(wmctrl and has_display)
+    deadline = time.monotonic() + (timeout if use_wmctrl else min(timeout, 15.0))
+
+    while time.monotonic() < deadline:
+        if proc.poll() is not None:
+            return False
+        if use_wmctrl:
+            try:
+                res = subprocess.run(
+                    [wmctrl, "-l"],
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    timeout=3,
+                    check=False,
+                )
+                if res.returncode != 0:
+                    use_wmctrl = False
+                    deadline = min(deadline, time.monotonic() + 15.0)
+                    continue
+                for line in (res.stdout or "").splitlines():
+                    title = line.strip()
+                    if title.endswith("PowerPoint") and "Opening - PowerPoint" not in title:
+                        time.sleep(1.0)
+                        return proc.poll() is None
+            except (OSError, subprocess.SubprocessError):
+                use_wmctrl = False
+                deadline = min(deadline, time.monotonic() + 15.0)
+                continue
+        time.sleep(0.5)
+    # When wmctrl is available, timing out without seeing the main window means
+    # PowerPoint is not confirmed ready yet — do not send IPC that could crash it.
+    if use_wmctrl:
+        return False
+    return proc.poll() is None
 
 
 def linux_to_wine_path(
@@ -101,6 +170,24 @@ def launch_app(
         default_args.append("/q")
 
     translated_files = [linux_to_wine_path(f, runner=runner, env=env) for f in files]
+
+    # PowerPoint 365 crashes with 0x1e10a420 when cold-started directly with a file argument
+    # under Wine (leaving Resiliency\StartupItems and triggering Safe Mode on the next launch).
+    # Booting PowerPoint cleanly first and handing off the file via its native single-instance
+    # IPC opens the presentation directly without crashing or leaving recovery state.
+    if (
+        key == "powerpoint"
+        and translated_files
+        and not any(a.lower() == "/safe" for a in extra_args)
+        and not _is_powerpoint_running(cfg.prefix_path)
+    ):
+        main_cmd: List[str] = [str(runner.wine_bin), str(installed[key]), *default_args, *extra_args]
+        main_proc = subprocess.Popen(main_cmd, env=env)
+        if _wait_for_powerpoint_main_window(main_proc, env):
+            ipc_cmd: List[str] = [str(runner.wine_bin), str(installed[key]), *translated_files]
+            subprocess.run(ipc_cmd, env=env, check=False)
+        return main_proc.wait()
+
     cmd: List[str] = [str(runner.wine_bin), str(installed[key]), *default_args, *extra_args, *translated_files]
     proc = subprocess.run(cmd, env=env, check=False)
     return proc.returncode

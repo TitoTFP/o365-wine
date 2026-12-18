@@ -8,7 +8,7 @@ from unittest import mock
 
 from o365_wine.config import Config
 from o365_wine.installer import generate_odt_config
-from o365_wine.launcher import launch_app, linux_to_wine_path
+from o365_wine.launcher import _wait_for_powerpoint_main_window, launch_app, linux_to_wine_path
 from o365_wine.runners import WineRunner
 
 
@@ -92,6 +92,71 @@ class TestInstallerAndLauncher(unittest.TestCase):
                 rc = launch_app(cfg, runner, "excel")
                 self.assertEqual(rc, 0)
                 self.assertEqual(run_mock.call_count, 1)
+
+    def test_launch_powerpoint_with_file_uses_warm_ipc_handoff(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            prefix = Path(tmp) / "prefix"
+            office_dir = prefix / "drive_c" / "Program Files" / "Microsoft Office" / "root" / "Office16"
+            office_dir.mkdir(parents=True)
+            (office_dir / "POWERPNT.EXE").write_bytes(b"MZ")
+            deck = Path(tmp) / "slides.pptx"
+            deck.write_bytes(b"PK")
+
+            cfg = Config(prefix=str(prefix), disable_hw_acceleration=True)
+            runner = WineRunner(
+                name="wine-12.0-rc2-o365-wow64",
+                kind="managed",
+                bin_dir=Path(tmp),
+                wine_bin=Path(tmp) / "wine",
+            )
+            fake_main = mock.Mock()
+            fake_main.wait.return_value = 0
+            fake_ipc = mock.Mock(returncode=0)
+
+            with (
+                mock.patch("o365_wine.launcher._is_powerpoint_running", return_value=False),
+                mock.patch("o365_wine.launcher._wait_for_powerpoint_main_window", return_value=True),
+                mock.patch("o365_wine.launcher.subprocess.Popen", return_value=fake_main) as popen_mock,
+                mock.patch("o365_wine.launcher.subprocess.run", return_value=fake_ipc) as run_mock,
+            ):
+                rc = launch_app(cfg, runner, "powerpoint", files=[str(deck)])
+                self.assertEqual(rc, 0)
+                popen_mock.assert_called_once()
+                self.assertNotIn("slides.pptx", " ".join(popen_mock.call_args.args[0]))
+                run_mock.assert_called_once()
+                self.assertTrue(any(a.endswith("slides.pptx") for a in run_mock.call_args.args[0]))
+
+            # When PowerPoint is already running, hand off directly via subprocess.run.
+            with (
+                mock.patch("o365_wine.launcher._is_powerpoint_running", return_value=True),
+                mock.patch("o365_wine.launcher.subprocess.Popen") as popen_mock,
+                mock.patch("o365_wine.launcher.subprocess.run", return_value=fake_ipc) as run_mock,
+            ):
+                rc = launch_app(cfg, runner, "powerpoint", files=[str(deck)])
+                self.assertEqual(rc, 0)
+                popen_mock.assert_not_called()
+                run_mock.assert_called_once()
+
+    def test_wait_for_powerpoint_main_window_timeout_returns_false_with_wmctrl(self) -> None:
+        fake_proc = mock.Mock()
+        fake_proc.poll.return_value = None
+        splash_only = mock.Mock(returncode=0, stdout="0x01 0 host Opening - PowerPoint\n")
+
+        with (
+            mock.patch("o365_wine.launcher.shutil.which", return_value="/usr/bin/wmctrl"),
+            mock.patch("o365_wine.launcher.subprocess.run", return_value=splash_only),
+            mock.patch("o365_wine.launcher.time.sleep"),
+        ):
+            self.assertFalse(_wait_for_powerpoint_main_window(fake_proc, {"DISPLAY": ":0"}, timeout=0.01))
+
+        # When wmctrl fails (e.g. WM without EWMH client list), fall back to timed wait and proceed.
+        wmctrl_unsupported = mock.Mock(returncode=1, stdout="")
+        with (
+            mock.patch("o365_wine.launcher.shutil.which", return_value="/usr/bin/wmctrl"),
+            mock.patch("o365_wine.launcher.subprocess.run", return_value=wmctrl_unsupported),
+            mock.patch("o365_wine.launcher.time.sleep"),
+        ):
+            self.assertTrue(_wait_for_powerpoint_main_window(fake_proc, {"DISPLAY": ":0"}, timeout=0.01))
 
 
 if __name__ == "__main__":
