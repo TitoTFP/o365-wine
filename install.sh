@@ -23,8 +23,7 @@ cp -r "${SCRIPT_DIR}/o365_wine" "${APP_DIR}/o365_wine"
 
 cat > "${BIN_DIR}/o365-wine" <<EOF
 #!/usr/bin/env bash
-export PYTHONPATH="${APP_DIR}\${PYTHONPATH:+:\$PYTHONPATH}"
-exec python3 -m o365_wine "\$@"
+exec python3 -I -c 'import sys; sys.path.insert(0, sys.argv.pop(1)); from o365_wine.cli import main; sys.exit(main())' "${APP_DIR}" "\$@"
 EOF
 chmod +x "${BIN_DIR}/o365-wine"
 
