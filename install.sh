@@ -69,7 +69,7 @@ case ":${PATH}:" in
           updated_files+=("${HOME}/.bashrc")
         fi
       fi
-      if [[ ${#updated_files[@]} -eq 0 ]] && [[ "${shell_name}" != "fish" ]] && [[ "${shell_name}" != "zsh" ]] && [[ "${shell_name}" != "bash" ]]; then
+      if [[ "${shell_name}" != "fish" ]] && [[ "${shell_name}" != "zsh" ]] && [[ "${shell_name}" != "bash" ]]; then
         if _append_path_if_missing "${HOME}/.profile" 'export PATH="$HOME/.local/bin:$PATH"'; then
           updated_files+=("${HOME}/.profile")
         fi

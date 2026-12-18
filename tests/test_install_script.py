@@ -105,6 +105,17 @@ class TestInstallScript(unittest.TestCase):
             self.assertTrue((custom_zdotdir / ".zshrc").is_file())
             self.assertFalse((home / ".zshrc").exists())
 
+    def test_updates_profile_for_other_shells_even_with_secondary_rc(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            (home / ".bashrc").write_text("# existing\n", encoding="utf-8")
+            self._run_install(home, shell="/bin/dash")
+            self.assertTrue((home / ".profile").is_file())
+            self.assertIn(
+                'export PATH="$HOME/.local/bin:$PATH"',
+                (home / ".profile").read_text(encoding="utf-8"),
+            )
+
     def test_respects_no_path_update_opt_out(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)
