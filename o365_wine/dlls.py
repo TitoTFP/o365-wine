@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import filecmp
+import os
 import shutil
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -95,12 +97,18 @@ def sync_click_to_run_dlls(prefix_path: Path) -> DllSyncResult:
         if not src.is_file():
             missing.append(dll)
             continue
-        if dst.is_symlink():
-            dst.unlink()
-        elif dst.is_file() and filecmp.cmp(src, dst, shallow=False):
+        if dst.is_file() and filecmp.cmp(src, dst, shallow=False):
             unchanged.append(dll)
             continue
-        shutil.copy2(src, dst)
+        fd, tmp_name = tempfile.mkstemp(dir=dst_dir, prefix=f".{dll}.", suffix=".tmp")
+        os.close(fd)
+        tmp_path = Path(tmp_name)
+        try:
+            shutil.copy2(src, tmp_path)
+            os.replace(tmp_path, dst)
+        except Exception:
+            tmp_path.unlink(missing_ok=True)
+            raise
         copied.append(dll)
 
     return DllSyncResult(
