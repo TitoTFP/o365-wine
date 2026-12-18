@@ -84,6 +84,25 @@ class TestRegistryAndDlls(unittest.TestCase):
             apps = find_installed_apps(prefix)
             self.assertEqual(set(apps.keys()), {"word", "excel"})
 
+    def test_sync_replaces_dangling_reparse_point_symlinks(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            prefix = Path(tmp)
+            c2r = prefix / "drive_c/Program Files/Common Files/Microsoft Shared/ClickToRun"
+            office16 = prefix / "drive_c/Program Files/Microsoft Office/root/Office16"
+            c2r.mkdir(parents=True)
+            office16.mkdir(parents=True)
+
+            (c2r / "C2R64.dll").write_bytes(b"MZ-real-c2r64")
+            dangling = office16 / "C2R64.dll"
+            dangling.symlink_to(".REPARSE_POINT/C2R64.dll//missing-target")
+            self.assertTrue(dangling.is_symlink())
+            self.assertFalse(dangling.exists())
+
+            res = sync_click_to_run_dlls(prefix)
+            self.assertIn("C2R64.dll", res.copied)
+            self.assertFalse(dangling.is_symlink())
+            self.assertEqual(dangling.read_bytes(), b"MZ-real-c2r64")
+
 
 if __name__ == "__main__":
     unittest.main()

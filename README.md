@@ -91,6 +91,26 @@ Atau langsung dari menu aplikasi Linux (GNOME / KDE) dan perintah cepat `o365-wo
 - **Outlook**: Masih eksperimental karena keterbatasan MAPI/WAM di Wine; secara default dikecualikan dari `configuration.xml` (Word, Excel, PowerPoint, dan OneNote adalah fokus utama).
 - **Lisensi Volume/LTSC**: Key MAK/KMS bergantung pada Windows Software Protection Platform (SPP) yang belum diimplementasikan penuh di Wine.
 
+### Hasil Uji Matriks Channel & Runner (Stock / Unpatched)
+
+Pengujian langsung dengan dokumen nyata (`.docx`, `.xlsx`, `.pptx`) di Ubuntu 22.04 menunjukkan bahwa **belum ada kombinasi channel Office dan runner Wine stock (tanpa patch)** yang dapat membuka Word, Excel, dan PowerPoint tanpa crash:
+
+| Channel / Build Office | Runner Wine | Hasil Word / Excel / PowerPoint |
+|---|---|---|
+| Semi-Annual / Current / Monthly Enterprise (`16.0.20625.20232` x64) | Wine 12.0-rc2 Staging WoW64 | Gagal — tertahan di splash `Updating Microsoft 365 and Office` |
+| Semi-Annual (`16.0.20625.20232` x64) | CrossOver Wine 26.3.0 (OSS) | Gagal — ODT `/configure` exit 5 (page fault), tidak terpasang |
+| LTSC 2024 (`16.0.17932.21222` x64) | Wine 10.0 Staging WoW64 | Gagal — ODT `/configure` rollback (`RepomanPipeline::PublishHelper` error 202) |
+| LTSC 2024 (`16.0.17932.21222` x64) | Wine 12.0-rc2 Staging WoW64 | Gagal — tertahan di splash update (atau `Something went wrong 0x426-0x0` jika `ClickToRunSvc` dimatikan) |
+| LTSC 2021 (`16.0.14334.21116` x64) | Wine 10.0 Staging WoW64 (+ winetricks) | Gagal — lolos C2R (PowerPoint tampilkan splash), lalu semua crash ke `Program Error` / Wine Debugger (baik dengan maupun tanpa `max_version_factory=0`) |
+| LTSC 2021 (`16.0.14334.21116` x64) | Kron4ek Wine Proton 11.0-3 WoW64 | Gagal — Word masuk dialog Safe Mode / `Something went wrong 0x5-0x0`; Excel `Program Error`; PowerPoint exit 253 |
+| LTSC 2021 (`16.0.14334.21116` x64) | Wine 12.0-rc2 Staging WoW64 | Gagal — Word exit 253; Excel & PowerPoint `Something went wrong` |
+| LTSC 2021 (`16.0.14334.21116` x64) | CrossOver Wine 26.3.0 (OSS) | Gagal — tertahan di splash `Updating Office, please wait a moment!` |
+| LTSC 2021 (`16.0.14334.21116` x64) | GE-Proton 9-27 (`wine64`) | Gagal — ODT 32-bit butuh `libc6:i386`; pada prefix 64-bit terpasang, Word hang di RPC bind error dan Excel/PowerPoint exit 253 |
+| Office 365 2108 pinned (`16.0.14326.20404` x86 & x64) | Wine 10.0 Staging WoW64 | Gagal — ODT `/configure` gagal di `CabManager::ValidateCatalogFile` (`ErrorCode: 188`) dan rollback (exit 108) |
+| Semua channel | GE-Proton 11-19 & Bottles Soda 11.0-39 | Tidak bisa dijalankan di Ubuntu 22.04 (`GLIBC_2.38 not found`) |
+
+Sumber kode terbuka CrossOver Wine 26.3.0 juga terverifikasi masih memiliki stub `user32!CalculatePopupWindowPosition` dan `d2d1` SVG (`CreateSvgDocument`/`DrawSvgDocument` -> `E_NOTIMPL`), sehingga menjalankan Office 365 secara penuh di Wine tetap membutuhkan runner Wine yang dipatch.
+
 ## Lisensi
 
 MIT
