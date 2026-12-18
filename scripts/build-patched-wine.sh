@@ -74,7 +74,7 @@ echo "==> Building Wine with ${JOBS} jobs"
 make -C "${BUILD_DIR}" -j"${JOBS}"
 
 echo "==> Installing patched Wine runner to ${INSTALL_PREFIX}"
-rm -rf "${INSTALL_PREFIX}"
+mkdir -p "${INSTALL_PREFIX}"
 make -C "${BUILD_DIR}" install
 
 if [[ -n "${TARBALL_OUT}" ]]; then
