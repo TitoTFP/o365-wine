@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "o365-wine"
+version = "0.1.0"
+description = "Wine-based compatibility layer for running Microsoft Office 365 on Linux"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+authors = [{ name = "TitoTFP" }]
+keywords = ["office365", "microsoft-365", "wine", "linux", "compatibility-layer"]
+classifiers = [
+    "Environment :: Console",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Topic :: Office/Business :: Office Suites",
+]
+
+[project.scripts]
+o365-wine = "o365_wine.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["o365_wine*"]
+
+[tool.setuptools.package-data]
+o365_wine = ["icons/*.svg"]

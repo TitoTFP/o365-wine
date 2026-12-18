@@ -1,0 +1,135 @@
+"""Wine prefix initialization, winetricks orchestration, and post-update repair."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import stat
+import subprocess
+import urllib.request
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import List, Optional
+
+from . import __version__
+from .config import Config
+from .dlls import DllSyncResult, sync_click_to_run_dlls
+from .registry import apply_registry_patches
+from .runners import WineRunner, build_wine_env
+
+WINETRICKS_RAW_URL = (
+    "https://raw.githubusercontent.com/Winetricks/winetricks/master/src/winetricks"
+)
+
+
+def resolve_winetricks(cache_dir: Path, auto_download: bool = True) -> Optional[Path]:
+    """Locate system winetricks or download the standalone script into cache_dir."""
+    sys_wt = shutil.which("winetricks")
+    if sys_wt:
+        return Path(sys_wt)
+
+    cached = cache_dir / "winetricks"
+    if cached.is_file():
+        return cached
+
+    if not auto_download:
+        return None
+
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    print(f"Downloading standalone winetricks to {cached} ...")
+    req = urllib.request.Request(WINETRICKS_RAW_URL, headers={"User-Agent": "o365-wine/0.1.0"})
+    with urllib.request.urlopen(req, timeout=60) as resp, open(cached, "wb") as out:
+        shutil.copyfileobj(resp, out)
+    cached.chmod(cached.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    return cached
+
+
+def run_winetricks(
+    cfg: Config,
+    runner: WineRunner,
+    verbs: List[str],
+    winetricks_bin: Optional[Path] = None,
+) -> None:
+    if not verbs:
+        return
+    wt = winetricks_bin or resolve_winetricks(cfg.cache_dir, auto_download=True)
+    if wt is None:
+        raise RuntimeError(
+            "winetricks not found. Install winetricks via your package manager or allow download."
+        )
+    env = build_wine_env(cfg, runner)
+    print(f"Running winetricks verbs: {' '.join(verbs)} ...")
+    subprocess.run([str(wt), "-q", *verbs], env=env, check=True)
+    if runner.wineserver_bin:
+        subprocess.run([str(runner.wineserver_bin), "-w"], env=env, check=False)
+
+
+def write_prefix_state(cfg: Config, runner: WineRunner) -> Path:
+    state_file = cfg.prefix_path / ".o365-wine-state.json"
+    state = {
+        "o365_wine_version": __version__,
+        "arch": cfg.arch,
+        "product_id": cfg.product_id,
+        "runner_name": runner.name,
+        "runner_bin": str(runner.wine_bin),
+        "runner_version": runner.version_raw,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+    state_file.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
+    return state_file
+
+
+def read_prefix_state(prefix_path: Path) -> Optional[dict]:
+    state_file = prefix_path / ".o365-wine-state.json"
+    if not state_file.is_file():
+        return None
+    try:
+        return json.loads(state_file.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def init_prefix(
+    cfg: Config,
+    runner: WineRunner,
+    skip_winetricks: bool = False,
+) -> Path:
+    """Initialize and configure an isolated Wine prefix for Office 365."""
+    cfg.prefix_path.mkdir(parents=True, exist_ok=True)
+    env = build_wine_env(cfg, runner)
+
+    print(f"Initializing Wine prefix ({cfg.arch}) at {cfg.prefix_path} using {runner.name} ...")
+    # Suppress interactive Mono/Gecko popups during non-interactive prefix initialization
+    boot_env = build_wine_env(cfg, runner, extra={"WINEDLLOVERRIDES": "mscoree,mshtml="})
+    boot_cmd = (
+        [str(runner.wineboot_bin), "--init"]
+        if runner.wineboot_bin
+        else [str(runner.wine_bin), "wineboot", "--init"]
+    )
+    subprocess.run(boot_cmd, env=boot_env, check=True)
+    if runner.wineserver_bin:
+        subprocess.run([str(runner.wineserver_bin), "-w"], env=boot_env, check=False)
+
+    print("Applying Office 365 compatibility registry patches ...")
+    apply_registry_patches(cfg, runner)
+
+    if not skip_winetricks:
+        verbs = list(cfg.winetricks_verbs)
+        if cfg.enable_webview2 and "webview2" not in verbs:
+            verbs.append("webview2")
+        run_winetricks(cfg, runner, verbs)
+        # Re-apply registry patches so winetricks does not clobber our overrides
+        apply_registry_patches(cfg, runner)
+
+    write_prefix_state(cfg, runner)
+    return cfg.prefix_path
+
+
+def repair_prefix(cfg: Config, runner: WineRunner) -> DllSyncResult:
+    """Re-apply registry compatibility patches and sync Click-to-Run DLLs."""
+    print("Re-applying Office 365 registry compatibility patches ...")
+    apply_registry_patches(cfg, runner)
+    print("Syncing Click-to-Run DLLs into Office16 ...")
+    result = sync_click_to_run_dlls(cfg.prefix_path)
+    write_prefix_state(cfg, runner)
+    return result

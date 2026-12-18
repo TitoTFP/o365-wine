@@ -1,0 +1,79 @@
+"""Tests for Office 365 registry compatibility patches and Click-to-Run DLL shims."""
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from o365_wine.config import Config
+from o365_wine.dlls import (
+    find_installed_apps,
+    sync_click_to_run_dlls,
+)
+from o365_wine.registry import (
+    generate_compat_registry,
+    inspect_registry_patches,
+    write_compat_registry,
+)
+
+
+class TestRegistryAndDlls(unittest.TestCase):
+    def test_generate_compat_registry_defaults(self) -> None:
+        cfg = Config(shared_computer_licensing=True, max_gl_version=0x30002)
+        reg = generate_compat_registry(cfg)
+        self.assertIn("Windows Registry Editor Version 5.00", reg)
+        self.assertIn('"Version"="win10"', reg)
+        self.assertIn('"max_version_factory"=dword:00000000', reg)
+        self.assertIn('"MaxVersionGL"=dword:00030002', reg)
+        self.assertIn('"riched20"="native,builtin"', reg)
+        self.assertIn('"O365HomePremRetail"=dword:00000002', reg)
+        self.assertIn('"SharedComputerLicensing"="1"', reg)
+        self.assertIn('"DisableHardwareAcceleration"=dword:00000001', reg)
+        self.assertIn('"Calibri"="Carlito"', reg)
+
+    def test_write_and_inspect_registry(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            prefix = Path(tmp)
+            cfg = Config(prefix=str(prefix))
+            reg_file = write_compat_registry(cfg)
+            self.assertTrue(reg_file.is_file())
+
+            # Simulate Wine importing into user.reg
+            (prefix / "user.reg").write_text(reg_file.read_text(encoding="utf-8"), encoding="utf-8")
+            status = inspect_registry_patches(prefix)
+            self.assertTrue(all(status.values()), f"Expected all patches active, got {status}")
+
+    def test_sync_click_to_run_dlls_and_find_apps(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            prefix = Path(tmp)
+            c2r = prefix / "drive_c/Program Files/Common Files/Microsoft Shared/ClickToRun"
+            office16 = prefix / "drive_c/Program Files/Microsoft Office/root/Office16"
+            c2r.mkdir(parents=True)
+            office16.mkdir(parents=True)
+
+            for dll in ("AppvIsvSubsystems64.dll", "AppvIsvStream64.dll", "C2R64.dll"):
+                (c2r / dll).write_bytes(b"MZ-fake-dll-" + dll.encode())
+
+            (office16 / "WINWORD.EXE").write_bytes(b"MZ")
+            (office16 / "EXCEL.EXE").write_bytes(b"MZ")
+
+            res1 = sync_click_to_run_dlls(prefix)
+            self.assertEqual(
+                set(res1.copied),
+                {"AppvIsvSubsystems64.dll", "AppvIsvStream64.dll", "C2R64.dll"},
+            )
+            self.assertEqual(res1.unchanged, [])
+
+            # Second sync should report all 3 unchanged
+            res2 = sync_click_to_run_dlls(prefix)
+            self.assertEqual(res2.copied, [])
+            self.assertEqual(
+                set(res2.unchanged),
+                {"AppvIsvSubsystems64.dll", "AppvIsvStream64.dll", "C2R64.dll"},
+            )
+
+            apps = find_installed_apps(prefix)
+            self.assertEqual(set(apps.keys()), {"word", "excel"})
+
+
+if __name__ == "__main__":
+    unittest.main()
