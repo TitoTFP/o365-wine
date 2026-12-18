@@ -1,0 +1,92 @@
+"""Tests for install.sh PATH persistence on Arch/CachyOS shells."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+INSTALL_SH = REPO_ROOT / "install.sh"
+
+
+class TestInstallScript(unittest.TestCase):
+    def _run_install(
+        self,
+        home: Path,
+        shell: str = "/bin/bash",
+        include_local_bin: bool = False,
+        extra_env: dict[str, str] | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        base_path = "/usr/local/bin:/usr/bin:/bin"
+        if include_local_bin:
+            base_path = f"{home / '.local' / 'bin'}:{base_path}"
+        env = {
+            "HOME": str(home),
+            "PATH": base_path,
+            "SHELL": shell,
+            "XDG_DATA_HOME": str(home / ".local" / "share"),
+        }
+        if extra_env:
+            env.update(extra_env)
+        return subprocess.run(
+            ["bash", str(INSTALL_SH)],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+
+    def test_persists_path_for_bash_and_is_idempotent(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            res = self._run_install(home, shell="/bin/bash")
+            bashrc = home / ".bashrc"
+            self.assertTrue(bashrc.is_file())
+            content = bashrc.read_text(encoding="utf-8")
+            self.assertIn('export PATH="$HOME/.local/bin:$PATH"', content)
+            self.assertIn("o365-wine runner install wine-o365", res.stdout)
+
+            # Second run should not duplicate the PATH entry
+            self._run_install(home, shell="/bin/bash")
+            self.assertEqual(
+                bashrc.read_text(encoding="utf-8").count('.local/bin'),
+                1,
+            )
+
+    def test_persists_path_for_fish_on_cachyos(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            res = self._run_install(home, shell="/usr/bin/fish")
+            fish_rc = home / ".config" / "fish" / "config.fish"
+            self.assertTrue(fish_rc.is_file())
+            self.assertIn(
+                'fish_add_path -g "$HOME/.local/bin"',
+                fish_rc.read_text(encoding="utf-8"),
+            )
+            self.assertIn("fish_add_path ~/.local/bin", res.stdout)
+
+    def test_respects_no_path_update_opt_out(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            self._run_install(
+                home,
+                shell="/bin/zsh",
+                extra_env={"O365_WINE_NO_PATH_UPDATE": "1"},
+            )
+            self.assertFalse((home / ".zshrc").exists())
+
+    def test_skips_rc_update_when_local_bin_already_in_path(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            self._run_install(home, shell="/bin/bash", include_local_bin=True)
+            self.assertFalse((home / ".bashrc").exists())
+            cli = home / ".local" / "bin" / "o365-wine"
+            self.assertTrue(cli.is_file())
+            self.assertTrue(os.access(cli, os.X_OK))
+
+
+if __name__ == "__main__":
+    unittest.main()
