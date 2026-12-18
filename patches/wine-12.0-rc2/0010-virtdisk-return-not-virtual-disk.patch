@@ -1,0 +1,16 @@
+diff --git a/dlls/virtdisk/virtdisk_main.c b/dlls/virtdisk/virtdisk_main.c
+index bad01a3..aa032c4 100644
+--- a/dlls/virtdisk/virtdisk_main.c
++++ b/dlls/virtdisk/virtdisk_main.c
+@@ -40,9 +40,8 @@ DWORD WINAPI GetStorageDependencyInformation(HANDLE obj, GET_STORAGE_DEPENDENCY_
+     if (size < temp_size)
+         return ERROR_INSUFFICIENT_BUFFER;
+ 
+-    info->NumberEntries = 0;
+-
+-    return ERROR_SUCCESS;
++    memset(info, 0, size);
++    return ERROR_VIRTDISK_NOT_VIRTUAL_DISK;
+ }
+ 
+ DWORD WINAPI OpenVirtualDisk(VIRTUAL_STORAGE_TYPE *type, const WCHAR *path, VIRTUAL_DISK_ACCESS_MASK mask, OPEN_VIRTUAL_DISK_FLAG flags,
