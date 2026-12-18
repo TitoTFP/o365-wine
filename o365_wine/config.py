@@ -109,7 +109,6 @@ DEFAULT_EXCLUDED_APPS: List[str] = [
 DEFAULT_WINETRICKS_VERBS: List[str] = [
     "corefonts",
     "msxml6",
-    "riched20",
     "gdiplus",
 ]
 
@@ -139,7 +138,9 @@ class Config:
     office_version: Optional[str] = None
     shared_computer_licensing: bool = False
     disable_hw_acceleration: bool = True
-    disable_direct2d: bool = True
+    disable_direct2d: bool = False
+    disable_wam: bool = True
+    install_gecko: bool = True
     max_gl_version: Optional[int] = None
     enable_webview2: bool = False
     winetricks_verbs: List[str] = field(default_factory=lambda: list(DEFAULT_WINETRICKS_VERBS))

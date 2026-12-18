@@ -1,0 +1,152 @@
+diff --git a/dlls/kernelbase/locale.c b/dlls/kernelbase/locale.c
+index 5486b58..060835e 100644
+--- a/dlls/kernelbase/locale.c
++++ b/dlls/kernelbase/locale.c
+@@ -706,6 +706,24 @@ static BOOL get_sort_locale_name( LCID lcid, const WCHAR **name )
+ }
+ 
+ 
++static volatile LONG sort_reenter_tids[32];
++
++static int enter_sort_guard( void )
++{
++    LONG tid = HandleToULong( NtCurrentTeb()->ClientId.UniqueThread );
++    int i;
++    for (i = 0; i < ARRAY_SIZE(sort_reenter_tids); i++)
++        if (sort_reenter_tids[i] == tid) return -1;
++    for (i = 0; i < ARRAY_SIZE(sort_reenter_tids); i++)
++        if (!InterlockedCompareExchange( &sort_reenter_tids[i], tid, 0 )) return i;
++    return -1;
++}
++
++static void leave_sort_guard( int slot )
++{
++    if (slot >= 0) InterlockedExchange( &sort_reenter_tids[slot], 0 );
++}
++
+ static const struct sortguid *get_language_sort( const WCHAR *name )
+ {
+     const NLS_LOCALE_LCNAME_INDEX *entry;
+@@ -715,8 +733,7 @@ static const struct sortguid *get_language_sort( const WCHAR *name )
+     UNICODE_STRING str;
+     LCID lcid;
+     GUID guid;
+-    HKEY key = 0;
+-    DWORD size, type;
++    int guard_slot;
+ 
+     if (name == LOCALE_NAME_USER_DEFAULT)
+     {
+@@ -736,28 +753,48 @@ static const struct sortguid *get_language_sort( const WCHAR *name )
+     }
+     if ((ret = locale_sorts[entry - lcnames_index])) return ret;
+ 
++    if ((guard_slot = enter_sort_guard()) < 0) return &sort.guids[0];
++
+     lcid = entry->id;
+     name = locale_strings + entry->name + 1;
+     locale = get_locale_data( entry->idx );
+-    if (!RegOpenKeyExW( nls_key, L"Sorting\\Ids", 0, KEY_READ, &key ))
+     {
+-        for (;;)
++        static const WCHAR sorting_idsW[] = L"Sorting\\Ids";
++        UNICODE_STRING subkey = { sizeof(sorting_idsW) - sizeof(WCHAR), sizeof(sorting_idsW), (WCHAR *)sorting_idsW };
++        OBJECT_ATTRIBUTES attr;
++        HANDLE hkey = 0;
++
++        InitializeObjectAttributes( &attr, &subkey, OBJ_CASE_INSENSITIVE, nls_key, NULL );
++        if (!NtOpenKey( &hkey, KEY_READ, &attr ))
+         {
+-            size = sizeof(guidstr);
+-            if (!RegQueryValueExW( key, name, NULL, &type, (BYTE *)guidstr, &size ) && type == REG_SZ)
++            char buf[offsetof( KEY_VALUE_PARTIAL_INFORMATION, Data ) + sizeof(guidstr)];
++            KEY_VALUE_PARTIAL_INFORMATION *info = (KEY_VALUE_PARTIAL_INFORMATION *)buf;
++
++            for (;;)
+             {
+-                RtlInitUnicodeString( &str, guidstr );
+-                if (!RtlGUIDFromString( &str, &guid )) ret = find_sortguid( &guid );
+-                break;
++                UNICODE_STRING valname;
++                ULONG res_size = 0;
++
++                RtlInitUnicodeString( &valname, name );
++                if (!NtQueryValueKey( hkey, &valname, KeyValuePartialInformation, info, sizeof(buf), &res_size ) &&
++                    info->Type == REG_SZ && info->DataLength >= sizeof(WCHAR) && info->DataLength <= sizeof(guidstr))
++                {
++                    memcpy( guidstr, info->Data, info->DataLength );
++                    guidstr[(info->DataLength / sizeof(WCHAR)) - 1] = 0;
++                    RtlInitUnicodeString( &str, guidstr );
++                    if (!RtlGUIDFromString( &str, &guid )) ret = find_sortguid( &guid );
++                    break;
++                }
++                if (!name[0]) break;
++                name = locale_strings + (SORTIDFROMLCID( lcid ) ? locale->sname : locale->sparent) + 1;
++                if (!(locale = get_locale_by_name( name, &lcid ))) break;
+             }
+-            if (!name[0]) break;
+-            name = locale_strings + (SORTIDFROMLCID( lcid ) ? locale->sname : locale->sparent) + 1;
+-            if (!(locale = get_locale_by_name( name, &lcid ))) break;
++            NtClose( hkey );
+         }
+-        RegCloseKey( key );
+     }
+     if (!ret) ret = &sort.guids[0];
+     locale_sorts[entry - lcnames_index] = ret;
++    leave_sort_guard( guard_slot );
+     return ret;
+ }
+ 
+@@ -843,7 +880,6 @@ static BOOL set_registry_entry( struct registry_entry *entry, const WCHAR *data
+ 
+ static int locale_return_reg_string( struct registry_entry *entry, LCTYPE type, WCHAR *buffer, int len )
+ {
+-    DWORD size;
+     LRESULT res;
+     int ret = -1;
+ 
+@@ -853,17 +889,37 @@ static int locale_return_reg_string( struct registry_entry *entry, LCTYPE type,
+     switch (entry->status)
+     {
+     case NOT_CACHED:
+-        size = sizeof(entry->data);
+-        if (entry->subkey)
+         {
+-            HKEY key;
+-            if (!(res = RegOpenKeyExW( intl_key, entry->subkey, 0, KEY_READ, &key )))
++            char buf[offsetof( KEY_VALUE_PARTIAL_INFORMATION, Data ) + sizeof(entry->data)];
++            KEY_VALUE_PARTIAL_INFORMATION *info = (KEY_VALUE_PARTIAL_INFORMATION *)buf;
++            UNICODE_STRING valname;
++            HANDLE hkey = intl_key;
++            ULONG res_size = 0;
++
++            res = ERROR_FILE_NOT_FOUND;
++            if (entry->subkey)
++            {
++                UNICODE_STRING subkey;
++                OBJECT_ATTRIBUTES attr;
++
++                RtlInitUnicodeString( &subkey, entry->subkey );
++                InitializeObjectAttributes( &attr, &subkey, OBJ_CASE_INSENSITIVE, intl_key, NULL );
++                if (NtOpenKey( &hkey, KEY_READ, &attr )) hkey = 0;
++            }
++            if (hkey)
+             {
+-                res = RegQueryValueExW( key, entry->value, NULL, NULL, (BYTE *)entry->data, &size );
+-                RegCloseKey( key );
++                RtlInitUnicodeString( &valname, entry->value );
++                if (!NtQueryValueKey( hkey, &valname, KeyValuePartialInformation, info, sizeof(buf), &res_size ) &&
++                    info->DataLength <= sizeof(entry->data))
++                {
++                    memcpy( entry->data, info->Data, info->DataLength );
++                    if (info->DataLength < sizeof(entry->data))
++                        ((BYTE *)entry->data)[info->DataLength] = 0;
++                    res = ERROR_SUCCESS;
++                }
++                if (entry->subkey) NtClose( hkey );
+             }
+         }
+-        else res = RegQueryValueExW( intl_key, entry->value, NULL, NULL, (BYTE *)entry->data, &size );
+ 
+         if (res)
+         {

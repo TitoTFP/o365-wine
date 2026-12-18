@@ -1,0 +1,108 @@
+diff --git a/dlls/crypt32/chain.c b/dlls/crypt32/chain.c
+index aff7c81..07ed26b 100644
+--- a/dlls/crypt32/chain.c
++++ b/dlls/crypt32/chain.c
+@@ -166,6 +166,14 @@ HCERTCHAINENGINE CRYPT_CreateChainEngine(HCERTSTORE root, DWORD system_store, co
+ }
+ 
+ static CertificateChainEngine *default_cu_engine, *default_lm_engine;
++static CRITICAL_SECTION default_engine_cs;
++static CRITICAL_SECTION_DEBUG default_engine_cs_debug =
++{
++    0, 0, &default_engine_cs,
++    { &default_engine_cs_debug.ProcessLocksList, &default_engine_cs_debug.ProcessLocksList },
++    0, 0, { (DWORD_PTR)(__FILE__ ": default_engine_cs") }
++};
++static CRITICAL_SECTION default_engine_cs = { &default_engine_cs_debug, -1, 0, 0, 0, 0 };
+ 
+ static CertificateChainEngine *get_chain_engine(HCERTCHAINENGINE handle, BOOL allow_default)
+ {
+@@ -176,12 +184,13 @@ static CertificateChainEngine *get_chain_engine(HCERTCHAINENGINE handle, BOOL al
+             return NULL;
+ 
+         if(!default_cu_engine) {
+-            handle = CRYPT_CreateChainEngine(NULL, CERT_SYSTEM_STORE_CURRENT_USER, &config);
+-            InterlockedCompareExchangePointer((void**)&default_cu_engine, handle, NULL);
+-            if(default_cu_engine != handle)
+-                CertFreeCertificateChainEngine(handle);
++            EnterCriticalSection(&default_engine_cs);
++            if(!default_cu_engine)
++                default_cu_engine = CRYPT_CreateChainEngine(NULL, CERT_SYSTEM_STORE_CURRENT_USER, &config);
++            LeaveCriticalSection(&default_engine_cs);
+         }
+-        CertControlStore(default_cu_engine->hWorld, 0, CERT_STORE_CTRL_RESYNC, NULL);
++        if(default_cu_engine)
++            CertControlStore(default_cu_engine->hWorld, 0, CERT_STORE_CTRL_RESYNC, NULL);
+         return default_cu_engine;
+     }
+ 
+@@ -190,12 +199,13 @@ static CertificateChainEngine *get_chain_engine(HCERTCHAINENGINE handle, BOOL al
+             return NULL;
+ 
+         if(!default_lm_engine) {
+-            handle = CRYPT_CreateChainEngine(NULL, CERT_SYSTEM_STORE_LOCAL_MACHINE, &config);
+-            InterlockedCompareExchangePointer((void**)&default_lm_engine, handle, NULL);
+-            if(default_lm_engine != handle)
+-                CertFreeCertificateChainEngine(handle);
++            EnterCriticalSection(&default_engine_cs);
++            if(!default_lm_engine)
++                default_lm_engine = CRYPT_CreateChainEngine(NULL, CERT_SYSTEM_STORE_LOCAL_MACHINE, &config);
++            LeaveCriticalSection(&default_engine_cs);
+         }
+-        CertControlStore(default_lm_engine->hWorld, 0, CERT_STORE_CTRL_RESYNC, NULL);
++        if(default_lm_engine)
++            CertControlStore(default_lm_engine->hWorld, 0, CERT_STORE_CTRL_RESYNC, NULL);
+         return default_lm_engine;
+     }
+ 
+diff --git a/dlls/crypt32/rootstore.c b/dlls/crypt32/rootstore.c
+index 5039558..6fe721a 100644
+--- a/dlls/crypt32/rootstore.c
++++ b/dlls/crypt32/rootstore.c
+@@ -763,26 +763,30 @@ void CRYPT_ImportSystemRootCertsToReg(void)
+     HCERTSTORE cached = NULL;
+     HKEY key = NULL;
+     LONG rc;
+-    HANDLE hsem;
++    HANDLE hmutex;
+ 
+     static BOOL root_certs_imported = FALSE;
+ 
+     if (root_certs_imported)
+         return;
+ 
+-    hsem = CreateSemaphoreW( NULL, 0, 1, L"crypt32_root_semaphore");
+-    if (!hsem)
++    hmutex = CreateMutexW( NULL, FALSE, L"crypt32_root_mutex");
++    if (!hmutex)
+     {
+-        ERR("Failed to create semaphore\n");
++        ERR("Failed to create mutex\n");
+         return;
+     }
+ 
+-    if(GetLastError() == ERROR_ALREADY_EXISTS)
++    if (WaitForSingleObject(hmutex, 15000) == WAIT_TIMEOUT)
+     {
+-        WaitForSingleObject(hsem, INFINITE);
+-        goto done;
++        WARN("Timed out waiting for crypt32_root_mutex\n");
++        CloseHandle(hmutex);
++        return;
+     }
+ 
++    if (root_certs_imported)
++        goto done;
++
+     rc = RegCreateKeyExW(HKEY_LOCAL_MACHINE, L"Software\\Microsoft\\SystemCertificates\\Root\\Certificates", 0, NULL, 0,
+             KEY_ALL_ACCESS, NULL, &key, 0);
+     if (rc)
+@@ -801,6 +805,6 @@ done:
+     RegCloseKey(key);
+     CertCloseStore(cached, 0);
+     root_certs_imported = TRUE;
+-    ReleaseSemaphore(hsem, 1, NULL);
+-    CloseHandle(hsem);
++    ReleaseMutex(hmutex);
++    CloseHandle(hmutex);
+ }

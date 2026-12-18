@@ -1,0 +1,16 @@
+diff --git a/dlls/ieframe/webbrowser.c b/dlls/ieframe/webbrowser.c
+index 6875858..e68592b 100644
+--- a/dlls/ieframe/webbrowser.c
++++ b/dlls/ieframe/webbrowser.c
+@@ -1212,6 +1212,11 @@ static HRESULT STDMETHODCALLTYPE WBServiceProvider_QueryService(IServiceProvider
+         return IHTMLWindow2_QueryInterface(&This->doc_host.html_window.IHTMLWindow2_iface, riid, ppv);
+     }
+ 
++    if(IsEqualGUID(&SID_STopLevelBrowser, guidService) || IsEqualGUID(&IID_IShellBrowser, guidService)) {
++        TRACE("(%p)->(SID_STopLevelBrowser/IShellBrowser, %s %p)\n", This, debugstr_guid(riid), ppv);
++        return IUnknown_QueryInterface(This->hlink_frame.outer, riid, ppv);
++    }
++
+     if(IsEqualGUID(&IID_IBrowserService2, riid)) {
+         TRACE("(%p)->(IID_IBrowserService2 return E_FAIL)\n", This);
+         *ppv = NULL;

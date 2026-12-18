@@ -16,10 +16,15 @@ from typing import Dict, List, Optional, Tuple
 from .config import Config
 
 RUNNER_SOURCES: Dict[str, Dict[str, str]] = {
+    "wine-o365": {
+        "repo": "TitoTFP/o365-wine",
+        "pattern": r"wine-.*-o365-wow64\.tar\.xz$",
+        "description": "o365-wine patched Wine 12 WoW64 (recommended — includes all Office 365 fixes)",
+    },
     "wine-wow64": {
         "repo": "Kron4ek/Wine-Builds",
         "pattern": r"wine-.*-amd64-wow64\.tar\.xz$",
-        "description": "Kron4ek Wine WoW64 (recommended for modern Office 365 on any distro)",
+        "description": "Kron4ek Wine WoW64 (upstream stock Wine WoW64)",
     },
     "wine-staging": {
         "repo": "Kron4ek/Wine-Builds",
@@ -55,6 +60,11 @@ class WineRunner:
     def is_wow64(self) -> bool:
         """True for Wine WoW64 builds that reject WINEARCH=win32 and run 32-bit apps in win64 prefixes."""
         return "wow64" in self.name.lower() or "wow64" in str(self.wine_bin).lower()
+
+    @property
+    def is_o365_patched(self) -> bool:
+        """True for o365-wine's source-patched Wine runner."""
+        return "o365" in self.name.lower()
 
 
 def parse_wine_version(output: str) -> Tuple[int, int]:
@@ -196,11 +206,12 @@ def select_runner(
     if not available:
         return None
 
-    # Prefer modern runners (Wine >= 9.0, managed, bottles/soda, proton) over old system Wine
+    # Prefer o365-patched modern runners, then other modern runners (Wine >= 9.0) over old system Wine
     kind_rank = {"managed": 3, "bottles": 2, "proton": 2, "system": 1, "custom": 4}
     available_sorted = sorted(
         available,
         key=lambda r: (
+            1 if r.is_o365_patched else 0,
             1 if r.is_modern else 0,
             r.version_tuple,
             kind_rank.get(r.kind, 0),

@@ -1,0 +1,104 @@
+diff --git a/dlls/user32/user32.spec b/dlls/user32/user32.spec
+index 241b400..f38edd4 100644
+--- a/dlls/user32/user32.spec
++++ b/dlls/user32/user32.spec
+@@ -244,7 +244,7 @@
+ # @ stub BuildReasonArray
+ @ stdcall CalcChildScroll(long long)
+ @ stdcall CalcMenuBar(long long long long ptr) CalcMenuBar
+-# @ stub CalculatePopupWindowPosition
++@ stdcall CalculatePopupWindowPosition(ptr ptr long ptr ptr)
+ @ stdcall CallMsgFilter(ptr long) NtUserCallMsgFilter
+ @ stdcall CallMsgFilterA(ptr long) NtUserCallMsgFilter
+ @ stdcall CallMsgFilterW(ptr long) NtUserCallMsgFilter
+diff --git a/dlls/user32/win.c b/dlls/user32/win.c
+index bcf88ee..9f73087 100644
+--- a/dlls/user32/win.c
++++ b/dlls/user32/win.c
+@@ -1812,3 +1812,86 @@ WORD WINAPI TileChildWindows( HWND parent, UINT flags )
+ {
+     return TileWindows( parent, flags, NULL, 0, NULL );
+ }
++
++/**********************************************************************
++ *              CalculatePopupWindowPosition (USER32.@)
++ */
++#ifndef TPM_WORKAREA
++#define TPM_WORKAREA 0x10000
++#endif
++
++BOOL WINAPI CalculatePopupWindowPosition( const POINT *anchor, const SIZE *size,
++                                          UINT flags, RECT *exclude, RECT *pos )
++{
++    HMONITOR monitor;
++    MONITORINFO mi;
++    RECT bounds;
++    LONG x, y;
++
++    TRACE( "anchor %s, size %dx%d, flags %#x, exclude %s, pos %p\n",
++           anchor ? wine_dbgstr_point( anchor ) : "(null)",
++           size ? (int)size->cx : -1, size ? (int)size->cy : -1,
++           flags, wine_dbgstr_rect( exclude ), pos );
++
++    if (!anchor || !size || !pos || size->cx < 0 || size->cy < 0)
++    {
++        SetLastError( ERROR_INVALID_PARAMETER );
++        return FALSE;
++    }
++
++    monitor = MonitorFromPoint( *anchor, MONITOR_DEFAULTTONEAREST );
++    mi.cbSize = sizeof(mi);
++    if (monitor && GetMonitorInfoW( monitor, &mi ))
++        bounds = (flags & TPM_WORKAREA) ? mi.rcWork : mi.rcMonitor;
++    else
++        SetRect( &bounds, 0, 0, GetSystemMetrics( SM_CXSCREEN ), GetSystemMetrics( SM_CYSCREEN ) );
++
++    if (flags & TPM_RIGHTALIGN)
++        x = anchor->x - size->cx;
++    else if (flags & TPM_CENTERALIGN)
++        x = anchor->x - size->cx / 2;
++    else
++        x = anchor->x;
++
++    if (flags & TPM_BOTTOMALIGN)
++        y = anchor->y - size->cy;
++    else if (flags & TPM_VCENTERALIGN)
++        y = anchor->y - size->cy / 2;
++    else
++        y = anchor->y;
++
++    if (x + size->cx > bounds.right)
++        x = bounds.right - size->cx;
++    if (x < bounds.left)
++        x = bounds.left;
++    if (y + size->cy > bounds.bottom)
++        y = bounds.bottom - size->cy;
++    if (y < bounds.top)
++        y = bounds.top;
++
++    if (exclude && !IsRectEmpty( exclude ))
++    {
++        RECT candidate, overlap;
++        SetRect( &candidate, x, y, x + size->cx, y + size->cy );
++        if (IntersectRect( &overlap, &candidate, exclude ))
++        {
++            if (flags & TPM_VERTICAL)
++            {
++                if (exclude->bottom + size->cy <= bounds.bottom)
++                    y = exclude->bottom;
++                else if (exclude->top - size->cy >= bounds.top)
++                    y = exclude->top - size->cy;
++            }
++            else
++            {
++                if (exclude->right + size->cx <= bounds.right)
++                    x = exclude->right;
++                else if (exclude->left - size->cx >= bounds.left)
++                    x = exclude->left - size->cx;
++            }
++        }
++    }
++
++    SetRect( pos, x, y, x + size->cx, y + size->cy );
++    return TRUE;
++}

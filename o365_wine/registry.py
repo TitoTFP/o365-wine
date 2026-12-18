@@ -62,6 +62,31 @@ def generate_compat_registry(cfg: Config) -> str:
             ]
         )
 
+    if cfg.disable_wam:
+        lines.extend(
+            [
+                "; Route Microsoft 365 sign-in through embedded browser instead of missing Windows WAM",
+                "[HKEY_CURRENT_USER\\Software\\Microsoft\\Office\\16.0\\Common\\Identity]",
+                '"DisableAADWAM"=dword:00000001',
+                '"DisableMSAWAM"=dword:00000001',
+                '"DisableADALatopWAMOverride"=dword:00000001',
+                '"EnableADAL"=dword:00000001',
+                "",
+                "; Disable OneAuth WAM broker via ExternalFeatureOverrides so Office 365 uses embedded browser OAuth",
+            ]
+        )
+        for app in ("all", "excel", "word", "powerpoint", "onenote"):
+            lines.extend(
+                [
+                    f"[HKEY_CURRENT_USER\\Software\\Microsoft\\Office\\16.0\\Common\\ExperimentConfigs\\ExternalFeatureOverrides\\{app}]",
+                    '"Microsoft.Office.Identity.TestGate.DisableBrokerForOneAuth"="true"',
+                    '"Microsoft.Office.Identity.CG.EnableOneAuthChangeGates"="true"',
+                    '"TestGate.DisableBrokerForOneAuth"="true"',
+                    '"CG.EnableOneAuthChangeGates"="true"',
+                    "",
+                ]
+            )
+
     # Token-based vNext licensing (avoids broken Windows SPP activation under Wine)
     lines.extend(
         [
@@ -85,8 +110,17 @@ def generate_compat_registry(cfg: Config) -> str:
             ]
         )
 
+    msptls_vfs = (
+        "C:\\\\Program Files (x86)\\\\Microsoft Office\\\\root\\\\vfs\\\\ProgramFilesCommonX86\\\\Microsoft Shared\\\\Office16\\\\MSPTLS.DLL"
+        if cfg.arch in ("win32", "32")
+        else "C:\\\\Program Files\\\\Microsoft Office\\\\root\\\\vfs\\\\ProgramFilesCommonX64\\\\Microsoft Shared\\\\Office16\\\\MSPTLS.DLL"
+    )
     lines.extend(
         [
+            "; Register Office Click-to-Run MSPTLS.DLL MSI component so Word FLoadPTLS succeeds (avoids error 6)",
+            "[HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion\\Installer\\UserData\\S-1-5-18\\Components\\DCACC5CDCA7A3DF4F90749455BED1516]",
+            f'"00000000000000000000000000000000"="{msptls_vfs}"',
+            "",
             "; Suppress first-run opt-in dialogs that can stall under Wine",
             "[HKEY_CURRENT_USER\\Software\\Microsoft\\Office\\16.0\\Common\\General]",
             '"ShownFirstRunOptin"=dword:00000001',
@@ -133,22 +167,32 @@ def apply_registry_patches(cfg: Config, runner: WineRunner) -> Path:
 
 
 def inspect_registry_patches(prefix_path: Path) -> Dict[str, bool]:
-    """Check user.reg in a Wine prefix to verify which compatibility patches are present."""
+    """Check user.reg and system.reg in a Wine prefix to verify which compatibility patches are present."""
     user_reg = prefix_path / "user.reg"
+    system_reg = prefix_path / "system.reg"
+    sys_content = (
+        system_reg.read_text(encoding="utf-8", errors="ignore")
+        if system_reg.is_file()
+        else ""
+    )
     if not user_reg.is_file():
         return {
-            "direct2d": False,
+            "wam_disabled": False,
+            "oneauth_broker_disabled": False,
             "dll_overrides": False,
             "vnext_licensing": False,
             "hw_accel_disabled": False,
+            "msptls_msi_registered": "DCACC5CDCA7A3DF4F90749455BED1516" in sys_content,
             "font_smoothing": False,
         }
 
     content = user_reg.read_text(encoding="utf-8", errors="ignore")
     return {
-        "direct2d": "max_version_factory" in content,
+        "wam_disabled": "DisableAADWAM" in content and "DisableMSAWAM" in content,
+        "oneauth_broker_disabled": "DisableBrokerForOneAuth" in content,
         "dll_overrides": '"riched20"="native,builtin"' in content,
         "vnext_licensing": "LicensingNext" in content,
         "hw_accel_disabled": "DisableHardwareAcceleration" in content,
+        "msptls_msi_registered": "DCACC5CDCA7A3DF4F90749455BED1516" in sys_content,
         "font_smoothing": "FontSmoothingType" in content,
     }

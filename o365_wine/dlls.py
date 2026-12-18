@@ -73,8 +73,21 @@ def find_installed_apps(prefix_path: Path) -> Dict[str, Path]:
     return installed
 
 
+def find_office_riched20(prefix_path: Path) -> Optional[Path]:
+    """Locate Office 365's bundled native RICHED20.DLL inside the Click-to-Run VFS."""
+    for pf in _program_files_dirs(prefix_path):
+        for rel in (
+            Path("Microsoft Office/root/vfs/ProgramFilesCommonX64/Microsoft Shared/Office16/RICHED20.DLL"),
+            Path("Microsoft Office/root/vfs/ProgramFilesCommonX86/Microsoft Shared/Office16/RICHED20.DLL"),
+        ):
+            candidate = pf / rel
+            if candidate.is_file():
+                return candidate
+    return None
+
+
 def sync_click_to_run_dlls(prefix_path: Path) -> DllSyncResult:
-    """Copy Click-to-Run DLLs next to Office16 binaries to prevent Wine startup failures."""
+    """Copy Click-to-Run DLLs (and bundled RICHED20.DLL) next to Office16 binaries."""
     src_dir = find_click_to_run_dir(prefix_path)
     dst_dir = find_office16_dir(prefix_path)
 
@@ -97,7 +110,7 @@ def sync_click_to_run_dlls(prefix_path: Path) -> DllSyncResult:
         if not src.is_file():
             missing.append(dll)
             continue
-        if dst.is_file() and filecmp.cmp(src, dst, shallow=False):
+        if not dst.is_symlink() and dst.is_file() and filecmp.cmp(src, dst, shallow=False):
             unchanged.append(dll)
             continue
         fd, tmp_name = tempfile.mkstemp(dir=dst_dir, prefix=f".{dll}.", suffix=".tmp")
@@ -110,6 +123,45 @@ def sync_click_to_run_dlls(prefix_path: Path) -> DllSyncResult:
             tmp_path.unlink(missing_ok=True)
             raise
         copied.append(dll)
+
+    riched_src = find_office_riched20(prefix_path)
+    if riched_src is not None:
+        riched_dst = dst_dir / "RICHED20.DLL"
+        if not riched_dst.is_symlink() and riched_dst.is_file() and filecmp.cmp(riched_src, riched_dst, shallow=False):
+            unchanged.append("RICHED20.DLL")
+        else:
+            if riched_dst.is_symlink():
+                riched_dst.unlink()
+            shutil.copy2(riched_src, riched_dst)
+            copied.append("RICHED20.DLL")
+
+        windows_dir = prefix_path / "drive_c" / "windows"
+        is_x86_riched = "ProgramFilesCommonX86" in riched_src.parts
+        if is_x86_riched and (windows_dir / "syswow64").is_dir():
+            sys_target_dir = windows_dir / "syswow64"
+        else:
+            sys_target_dir = windows_dir / "system32"
+        if sys_target_dir.is_dir():
+            sys_riched = sys_target_dir / "riched20.dll"
+            if not (not sys_riched.is_symlink() and sys_riched.is_file() and filecmp.cmp(riched_src, sys_riched, shallow=False)):
+                if sys_riched.is_symlink():
+                    sys_riched.unlink()
+                shutil.copy2(riched_src, sys_riched)
+
+    # Mirror Click-to-Run VFS Common Files into C:\Program Files\Common Files\Microsoft Shared
+    for pf in _program_files_dirs(prefix_path):
+        vfs_common = pf / "Microsoft Office" / "root" / "vfs" / "ProgramFilesCommonX64" / "Microsoft Shared"
+        if not vfs_common.is_dir():
+            vfs_common = pf / "Microsoft Office" / "root" / "vfs" / "ProgramFilesCommonX86" / "Microsoft Shared"
+        if not vfs_common.is_dir():
+            continue
+        target_common = pf / "Common Files" / "Microsoft Shared"
+        target_common.mkdir(parents=True, exist_ok=True)
+        for sub in ("Office16", "THEMES16", "VBA", "TEXTCONV"):
+            src_sub = vfs_common / sub
+            dst_sub = target_common / sub
+            if src_sub.is_dir() and not dst_sub.exists() and not dst_sub.is_symlink():
+                dst_sub.symlink_to(src_sub)
 
     return DllSyncResult(
         source_dir=src_dir,

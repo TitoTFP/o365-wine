@@ -1,0 +1,15 @@
+diff --git a/dlls/d2d1/device.c b/dlls/d2d1/device.c
+index b305609..c58a0ef 100644
+--- a/dlls/d2d1/device.c
++++ b/dlls/d2d1/device.c
+@@ -221,9 +221,7 @@ static HRESULT STDMETHODCALLTYPE d2d_device_context_inner_QueryInterface(IUnknow
+ 
+     TRACE("iface %p, iid %s, out %p.\n", iface, debugstr_guid(iid), out);
+ 
+-    if (IsEqualGUID(iid, &IID_ID2D1DeviceContext6)
+-            || IsEqualGUID(iid, &IID_ID2D1DeviceContext5)
+-            || IsEqualGUID(iid, &IID_ID2D1DeviceContext4)
++    if (IsEqualGUID(iid, &IID_ID2D1DeviceContext4)
+             || IsEqualGUID(iid, &IID_ID2D1DeviceContext3)
+             || IsEqualGUID(iid, &IID_ID2D1DeviceContext2)
+             || IsEqualGUID(iid, &IID_ID2D1DeviceContext1)
