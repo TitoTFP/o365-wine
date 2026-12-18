@@ -165,6 +165,20 @@ def cmd_install(cfg: Config, args: argparse.Namespace) -> int:
     if args.webview2:
         cfg.enable_webview2 = True
 
+    installer_path = Path(args.installer) if args.installer else None
+    if (
+        args.download_only
+        and installer_path is not None
+        and "officedeploymenttool" not in installer_path.name.lower()
+        and installer_path.name.lower() != "setup.exe"
+    ):
+        print(
+            "Error: --download-only is only supported with the Office Deployment Tool (ODT), "
+            "not a standalone installer executable.",
+            file=sys.stderr,
+        )
+        return 1
+
     runner = _require_runner(cfg, override=args.runner)
     if err := _validate_prefix_arch(cfg, runner):
         print(f"Error: {err}", file=sys.stderr)
@@ -183,7 +197,6 @@ def cmd_install(cfg: Config, args: argparse.Namespace) -> int:
 
     save_config(cfg)
 
-    installer_path = Path(args.installer) if args.installer else None
     try:
         dll_result = install_office_odt(
             cfg,
