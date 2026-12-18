@@ -108,26 +108,37 @@ def sync_click_to_run_dlls(prefix_path: Path) -> DllSyncResult:
         if not src.is_file():
             missing.append(dll)
             continue
-        if dst.is_file() and filecmp.cmp(src, dst, shallow=False):
+        if not dst.is_symlink() and dst.is_file() and filecmp.cmp(src, dst, shallow=False):
             unchanged.append(dll)
             continue
+        if dst.is_symlink():
+            dst.unlink()
         shutil.copy2(src, dst)
         copied.append(dll)
 
     riched_src = find_office_riched20(prefix_path)
     if riched_src is not None:
         riched_dst = dst_dir / "RICHED20.DLL"
-        if riched_dst.is_file() and filecmp.cmp(riched_src, riched_dst, shallow=False):
+        if not riched_dst.is_symlink() and riched_dst.is_file() and filecmp.cmp(riched_src, riched_dst, shallow=False):
             unchanged.append("RICHED20.DLL")
         else:
+            if riched_dst.is_symlink():
+                riched_dst.unlink()
             shutil.copy2(riched_src, riched_dst)
             copied.append("RICHED20.DLL")
 
-        sys32_dir = prefix_path / "drive_c" / "windows" / "system32"
-        if sys32_dir.is_dir():
-            sys32_riched = sys32_dir / "riched20.dll"
-            if not (sys32_riched.is_file() and filecmp.cmp(riched_src, sys32_riched, shallow=False)):
-                shutil.copy2(riched_src, sys32_riched)
+        windows_dir = prefix_path / "drive_c" / "windows"
+        is_x86_riched = "ProgramFilesCommonX86" in riched_src.parts
+        if is_x86_riched and (windows_dir / "syswow64").is_dir():
+            sys_target_dir = windows_dir / "syswow64"
+        else:
+            sys_target_dir = windows_dir / "system32"
+        if sys_target_dir.is_dir():
+            sys_riched = sys_target_dir / "riched20.dll"
+            if not (not sys_riched.is_symlink() and sys_riched.is_file() and filecmp.cmp(riched_src, sys_riched, shallow=False)):
+                if sys_riched.is_symlink():
+                    sys_riched.unlink()
+                shutil.copy2(riched_src, sys_riched)
 
     # Mirror Click-to-Run VFS Common Files into C:\Program Files\Common Files\Microsoft Shared
     for pf in _program_files_dirs(prefix_path):
