@@ -43,7 +43,7 @@ def generate_odt_config(cfg: Config) -> str:
         '  <Updates Enabled="FALSE" />\n'
         '  <Display Level="Full" AcceptEULA="TRUE" />\n'
         f'  <Property Name="SharedComputerLicensing" Value="{sca_value}" />\n'
-        '  <Property Name="FORCEAPPSHUTDOWN" Value="TRUE" />\n'
+        '  <Property Name="FORCEAPPSHUTDOWN" Value="FALSE" />\n'
         '  <Property Name="PinIconsToTaskbar" Value="FALSE" />\n'
         "</Configuration>\n"
     )
