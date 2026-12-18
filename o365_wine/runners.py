@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 import tarfile
+import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
@@ -331,17 +332,35 @@ def install_managed_runner(
     runners_dir.mkdir(parents=True, exist_ok=True)
 
     archive_path = cache_dir / asset_name
-    if not archive_path.is_file():
-        print(f"Downloading {asset_name} from {download_url} ...")
-        part_path = cache_dir / f"{asset_name}.part"
-        req = urllib.request.Request(download_url, headers={"User-Agent": "o365-wine/0.1.0"})
-        try:
-            with urllib.request.urlopen(req, timeout=300) as resp, open(part_path, "wb") as out:
+    etag_path = cache_dir / f"{asset_name}.etag"
+    headers = {"User-Agent": "o365-wine/0.1.0"}
+    if archive_path.is_file() and etag_path.is_file():
+        cached_etag = etag_path.read_text(encoding="utf-8", errors="ignore").strip()
+        if cached_etag:
+            headers["If-None-Match"] = cached_etag
+
+    part_path = cache_dir / f"{asset_name}.part"
+    req = urllib.request.Request(download_url, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=300) as resp:
+            print(f"Downloading {asset_name} from {download_url} ...")
+            with open(part_path, "wb") as out:
                 shutil.copyfileobj(resp, out)
             os.replace(part_path, archive_path)
-        except BaseException:
-            part_path.unlink(missing_ok=True)
+            etag = resp.headers.get("ETag")
+            if etag:
+                etag_path.write_text(etag.strip(), encoding="utf-8")
+            else:
+                etag_path.unlink(missing_ok=True)
+    except urllib.error.HTTPError as exc:
+        part_path.unlink(missing_ok=True)
+        if exc.code == 304 and archive_path.is_file():
+            print(f"Using up-to-date cached {asset_name} ...")
+        else:
             raise
+    except BaseException:
+        part_path.unlink(missing_ok=True)
+        raise
 
     print(f"Extracting {asset_name} into {runners_dir} ...")
     top_level_dirs: List[str] = []
