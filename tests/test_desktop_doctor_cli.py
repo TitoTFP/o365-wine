@@ -5,11 +5,14 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 from o365_wine.cli import main
 from o365_wine.config import Config
 from o365_wine.desktop import install_desktop_entries, uninstall_desktop_entries
 from o365_wine.doctor import run_doctor
+from o365_wine.prefix import run_winetricks
+from o365_wine.runners import WineRunner
 
 
 class TestDesktopDoctorCli(unittest.TestCase):
@@ -49,6 +52,32 @@ class TestDesktopDoctorCli(unittest.TestCase):
             self.assertIn("Wine runner", names)
             self.assertIn("Disk space", names)
             self.assertIn("Office prefix", names)
+
+    def test_doctor_fails_when_cabextract_missing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = Config(prefix=str(Path(tmp) / "nonexistent-prefix"))
+            real_which = __import__("shutil").which
+            with patch(
+                "o365_wine.doctor.shutil.which",
+                side_effect=lambda name: None if name == "cabextract" else real_which(name),
+            ):
+                checks = run_doctor(cfg)
+            cab = next(c for c in checks if c.name == "cabextract")
+            self.assertEqual(cab.status, "FAIL")
+
+    def test_run_winetricks_requires_cabextract(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = Config(prefix=str(Path(tmp) / "prefix"))
+            runner = WineRunner(
+                name="wine-o365",
+                kind="managed",
+                bin_dir=Path(tmp),
+                wine_bin=Path(tmp) / "wine",
+            )
+            with patch("o365_wine.prefix.shutil.which", return_value=None):
+                with self.assertRaises(RuntimeError) as ctx:
+                    run_winetricks(cfg, runner, ["msxml6"])
+            self.assertIn("cabextract", str(ctx.exception))
 
     def test_cli_status_and_config_show(self) -> None:
         buf = io.StringIO()
