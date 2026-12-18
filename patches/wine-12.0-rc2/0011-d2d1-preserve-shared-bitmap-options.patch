@@ -1,0 +1,12 @@
+diff --git a/dlls/d2d1/bitmap.c b/dlls/d2d1/bitmap.c
+index 24e57d2..a1b26e2 100644
+--- a/dlls/d2d1/bitmap.c
++++ b/dlls/d2d1/bitmap.c
+@@ -580,6 +580,7 @@ HRESULT d2d_bitmap_create_shared(struct d2d_device_context *context, REFIID iid,
+                 d.pixelFormat.format = src_impl->format.format;
+             if (d.pixelFormat.alphaMode == D2D1_ALPHA_MODE_UNKNOWN)
+                 d.pixelFormat.alphaMode = src_impl->format.alphaMode;
++            d.bitmapOptions = src_impl->options;
+         }
+         else
+         {

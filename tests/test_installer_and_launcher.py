@@ -4,10 +4,12 @@ import tempfile
 import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from unittest import mock
 
 from o365_wine.config import Config
 from o365_wine.installer import generate_odt_config
-from o365_wine.launcher import linux_to_wine_path
+from o365_wine.launcher import launch_app, linux_to_wine_path
+from o365_wine.runners import WineRunner
 
 
 class TestInstallerAndLauncher(unittest.TestCase):
@@ -58,6 +60,38 @@ class TestInstallerAndLauncher(unittest.TestCase):
         self.assertEqual(linux_to_wine_path("--safe"), "--safe")
         self.assertEqual(linux_to_wine_path("https://example.com/a.docx"), "https://example.com/a.docx")
         self.assertEqual(linux_to_wine_path("C:\\Users\\tito\\a.docx"), "C:\\Users\\tito\\a.docx")
+
+    def test_launch_app_heals_stale_hw_accel_zero(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            prefix = Path(tmp) / "prefix"
+            office_dir = prefix / "drive_c" / "Program Files" / "Microsoft Office" / "root" / "Office16"
+            office_dir.mkdir(parents=True)
+            (office_dir / "EXCEL.EXE").write_bytes(b"MZ")
+            user_reg = prefix / "user.reg"
+            user_reg.write_text('"DisableHardwareAcceleration"=dword:00000000\n', encoding="utf-8")
+
+            cfg = Config(prefix=str(prefix), disable_hw_acceleration=True)
+            runner = WineRunner(
+                name="wine-12.0-rc2-o365-wow64",
+                kind="managed",
+                bin_dir=Path(tmp),
+                wine_bin=Path(tmp) / "wine",
+            )
+            fake_proc = mock.Mock(returncode=0)
+            with mock.patch("o365_wine.launcher.subprocess.run", return_value=fake_proc) as run_mock:
+                rc = launch_app(cfg, runner, "excel")
+                self.assertEqual(rc, 0)
+                self.assertEqual(run_mock.call_count, 2)
+                reg_cmd = run_mock.call_args_list[0].args[0]
+                self.assertIn("DisableHardwareAcceleration", reg_cmd)
+                self.assertIn("1", reg_cmd)
+
+            # Once healed to dword:00000001, no extra `wine reg add` is invoked.
+            user_reg.write_text('"DisableHardwareAcceleration"=dword:00000001\n', encoding="utf-8")
+            with mock.patch("o365_wine.launcher.subprocess.run", return_value=fake_proc) as run_mock:
+                rc = launch_app(cfg, runner, "excel")
+                self.assertEqual(rc, 0)
+                self.assertEqual(run_mock.call_count, 1)
 
 
 if __name__ == "__main__":
