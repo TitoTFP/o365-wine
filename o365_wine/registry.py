@@ -192,7 +192,7 @@ def inspect_registry_patches(prefix_path: Path) -> Dict[str, bool]:
         "oneauth_broker_disabled": "DisableBrokerForOneAuth" in content,
         "dll_overrides": '"riched20"="native,builtin"' in content,
         "vnext_licensing": "LicensingNext" in content,
-        "hw_accel_disabled": "DisableHardwareAcceleration" in content,
+        "hw_accel_disabled": '"DisableHardwareAcceleration"=dword:00000001' in content,
         "msptls_msi_registered": "DCACC5CDCA7A3DF4F90749455BED1516" in sys_content,
         "font_smoothing": "FontSmoothingType" in content,
     }
