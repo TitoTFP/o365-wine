@@ -8,7 +8,7 @@ from unittest import mock
 
 from o365_wine.config import Config
 from o365_wine.installer import generate_odt_config
-from o365_wine.launcher import launch_app, linux_to_wine_path
+from o365_wine.launcher import _wait_for_powerpoint_main_window, launch_app, linux_to_wine_path
 from o365_wine.runners import WineRunner
 
 
@@ -136,6 +136,18 @@ class TestInstallerAndLauncher(unittest.TestCase):
                 self.assertEqual(rc, 0)
                 popen_mock.assert_not_called()
                 run_mock.assert_called_once()
+
+    def test_wait_for_powerpoint_main_window_timeout_returns_false_with_wmctrl(self) -> None:
+        fake_proc = mock.Mock()
+        fake_proc.poll.return_value = None
+        splash_only = mock.Mock(stdout="0x01 0 host Opening - PowerPoint\n")
+
+        with (
+            mock.patch("o365_wine.launcher.shutil.which", return_value="/usr/bin/wmctrl"),
+            mock.patch("o365_wine.launcher.subprocess.run", return_value=splash_only),
+            mock.patch("o365_wine.launcher.time.sleep"),
+        ):
+            self.assertFalse(_wait_for_powerpoint_main_window(fake_proc, {"DISPLAY": ":0"}, timeout=0.01))
 
 
 if __name__ == "__main__":

@@ -38,17 +38,18 @@ def _is_powerpoint_running(prefix_path: Path) -> bool:
 def _wait_for_powerpoint_main_window(
     proc: subprocess.Popen,
     env: Dict[str, str],
-    timeout: float = 25.0,
+    timeout: float = 30.0,
 ) -> bool:
     """Wait until PowerPoint's main window (past the splash screen) is ready for IPC."""
     wmctrl = shutil.which("wmctrl")
     has_display = bool(env.get("DISPLAY") or os.environ.get("DISPLAY"))
-    deadline = time.monotonic() + (timeout if (wmctrl and has_display) else min(timeout, 8.0))
+    use_wmctrl = bool(wmctrl and has_display)
+    deadline = time.monotonic() + (timeout if use_wmctrl else min(timeout, 15.0))
 
     while time.monotonic() < deadline:
         if proc.poll() is not None:
             return False
-        if wmctrl and has_display:
+        if use_wmctrl:
             try:
                 res = subprocess.run(
                     [wmctrl, "-l"],
@@ -66,6 +67,10 @@ def _wait_for_powerpoint_main_window(
             except (OSError, subprocess.SubprocessError):
                 pass
         time.sleep(0.5)
+    # When wmctrl is available, timing out without seeing the main window means
+    # PowerPoint is not confirmed ready yet — do not send IPC that could crash it.
+    if use_wmctrl:
+        return False
     return proc.poll() is None
 
 
