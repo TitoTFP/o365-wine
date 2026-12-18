@@ -112,7 +112,7 @@ def generate_compat_registry(cfg: Config) -> str:
 
     msptls_vfs = (
         "C:\\\\Program Files (x86)\\\\Microsoft Office\\\\root\\\\vfs\\\\ProgramFilesCommonX86\\\\Microsoft Shared\\\\Office16\\\\MSPTLS.DLL"
-        if cfg.arch == "32"
+        if cfg.arch in ("win32", "32")
         else "C:\\\\Program Files\\\\Microsoft Office\\\\root\\\\vfs\\\\ProgramFilesCommonX64\\\\Microsoft Shared\\\\Office16\\\\MSPTLS.DLL"
     )
     lines.extend(
