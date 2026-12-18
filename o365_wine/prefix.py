@@ -22,6 +22,7 @@ WINETRICKS_RAW_URL = (
 )
 WINE_GECKO_VERSION = "2.47.4"
 WINE_GECKO_BASE_URL = f"https://dl.winehq.org/wine/wine-gecko/{WINE_GECKO_VERSION}"
+CABEXTRACT_REQUIRED_VERBS = frozenset({"corefonts", "msxml6", "gdiplus"})
 
 
 def resolve_winetricks(cache_dir: Path, auto_download: bool = True) -> Optional[Path]:
@@ -62,7 +63,8 @@ def run_winetricks(
     """Run winetricks verbs and return the list of verbs that failed (if continue_on_error)."""
     if not verbs:
         return []
-    if not shutil.which("cabextract"):
+    needs_cabextract = any(v in CABEXTRACT_REQUIRED_VERBS for v in verbs)
+    if needs_cabextract and not shutil.which("cabextract"):
         raise RuntimeError(
             "cabextract not found on PATH. winetricks requires cabextract to install msxml6, "
             "corefonts, and gdiplus (without msxml6, Office Click-to-Run fails with error 30175-45). "

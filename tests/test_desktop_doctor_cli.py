@@ -79,6 +79,17 @@ class TestDesktopDoctorCli(unittest.TestCase):
                     run_winetricks(cfg, runner, ["msxml6"])
             self.assertIn("cabextract", str(ctx.exception))
 
+            # Non-cabextract verbs like webview2 should not be blocked when cabextract is absent
+            fake_wt = Path(tmp) / "winetricks"
+            fake_wt.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            with patch("o365_wine.prefix.shutil.which", return_value=None), patch(
+                "o365_wine.prefix.subprocess.run"
+            ) as mock_run:
+                mock_run.return_value.returncode = 0
+                failed = run_winetricks(cfg, runner, ["webview2"], winetricks_bin=fake_wt)
+            self.assertEqual(failed, [])
+            mock_run.assert_called_once()
+
     def test_cli_status_and_config_show(self) -> None:
         buf = io.StringIO()
         with redirect_stdout(buf):
