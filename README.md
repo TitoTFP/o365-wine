@@ -21,7 +21,7 @@ Stock Wine biasanya gagal saat menginstal atau menjalankan Microsoft 365 Click-t
   ```bash
   sudo apt install -y cabextract winbind libgnutls30 libfreetype6 fontconfig fonts-crosextra-carlito fonts-crosextra-caladea
   ```
-- **Arch / EndeavourOS**:
+- **Arch / CachyOS / EndeavourOS**:
   ```bash
   sudo pacman -S --needed cabextract samba gnutls freetype2 fontconfig ttf-carlito ttf-caladea
   ```
@@ -36,8 +36,11 @@ Stock Wine biasanya gagal saat menginstal atau menjalankan Microsoft 365 Click-t
 git clone https://github.com/TitoTFP/o365-wine.git
 cd o365-wine
 ./install.sh
+export PATH="$HOME/.local/bin:$PATH"
 ```
 
+> Pada Arch / CachyOS yang belum memasukkan `~/.local/bin` ke `PATH` secara bawaan, `./install.sh` akan menambahkannya ke konfigurasi shell (`~/.bashrc`, `~/.zshrc`, dan `~/.config/fish/config.fish`) untuk sesi baru. Jalankan `export PATH="$HOME/.local/bin:$PATH"` (atau `fish_add_path ~/.local/bin` di Fish) agar `o365-wine` langsung bisa dipakai di terminal yang sama.
+>
 > Tidak memerlukan dependensi Python eksternal (hanya Python 3.9+ standard library).
 
 ## Cara Pakai (Quickstart)
