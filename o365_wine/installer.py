@@ -166,7 +166,7 @@ def install_office_odt(
         print(f"Downloading Office 365 ({cfg.product_id}, {cfg.language}, {cfg.office_arch_bits}-bit) ...")
         print("This downloads several GB into the cache and may appear quiet for several minutes.")
         subprocess.run(
-            [str(runner.wine_bin), str(setup_exe), "/download", str(config_xml)],
+            [str(runner.wine_bin), str(setup_exe), "/download", config_xml.name],
             cwd=str(cfg.odt_dir),
             env=env,
             check=True,
@@ -177,7 +177,7 @@ def install_office_odt(
         print("Running Office 365 Click-to-Run installation inside Wine prefix ...")
         print("Leave the installer window open; it may pause for stretches during installation.")
         subprocess.run(
-            [str(runner.wine_bin), str(setup_exe), "/configure", str(config_xml)],
+            [str(runner.wine_bin), str(setup_exe), "/configure", config_xml.name],
             cwd=str(cfg.odt_dir),
             env=env,
             check=True,
