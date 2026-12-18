@@ -142,6 +142,11 @@ def install_office_odt(
         and "officedeploymenttool" not in installer_override.name.lower()
         and installer_override.name.lower() != "setup.exe"
     ):
+        if download_only:
+            raise ValueError(
+                "--download-only is only supported with the Office Deployment Tool (ODT), "
+                "not a standalone installer executable."
+            )
         inst = installer_override.expanduser().resolve()
         if not inst.is_file():
             raise FileNotFoundError(f"Installer not found: {inst}")
