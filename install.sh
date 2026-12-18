@@ -51,15 +51,17 @@ case ":${PATH}:" in
     updated_files=()
 
     if [[ "${O365_WINE_NO_PATH_UPDATE:-0}" != "1" ]]; then
-      if [[ "${shell_name}" == "fish" ]] || [[ -d "${HOME}/.config/fish" ]]; then
-        fish_rc="${HOME}/.config/fish/config.fish"
+      fish_dir="${XDG_CONFIG_HOME:-$HOME/.config}/fish"
+      if [[ "${shell_name}" == "fish" ]] || [[ -d "${fish_dir}" ]]; then
+        fish_rc="${fish_dir}/config.fish"
         if _append_path_if_missing "${fish_rc}" 'fish_add_path -g "$HOME/.local/bin"'; then
           updated_files+=("${fish_rc}")
         fi
       fi
-      if [[ "${shell_name}" == "zsh" ]] || [[ -f "${HOME}/.zshrc" ]]; then
-        if _append_path_if_missing "${HOME}/.zshrc" 'export PATH="$HOME/.local/bin:$PATH"'; then
-          updated_files+=("${HOME}/.zshrc")
+      zsh_rc="${ZDOTDIR:-$HOME}/.zshrc"
+      if [[ "${shell_name}" == "zsh" ]] || [[ -f "${zsh_rc}" ]]; then
+        if _append_path_if_missing "${zsh_rc}" 'export PATH="$HOME/.local/bin:$PATH"'; then
+          updated_files+=("${zsh_rc}")
         fi
       fi
       if [[ "${shell_name}" == "bash" ]] || [[ -f "${HOME}/.bashrc" ]]; then

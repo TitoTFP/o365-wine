@@ -84,6 +84,27 @@ class TestInstallScript(unittest.TestCase):
             )
             self.assertIn("fish_add_path ~/.local/bin", res.stdout)
 
+    def test_honors_xdg_config_home_and_zdotdir(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            custom_xdg = home / "custom-config"
+            custom_zdotdir = home / "custom-zsh"
+            self._run_install(
+                home,
+                shell="/usr/bin/fish",
+                extra_env={"XDG_CONFIG_HOME": str(custom_xdg)},
+            )
+            self.assertTrue((custom_xdg / "fish" / "config.fish").is_file())
+            self.assertFalse((home / ".config" / "fish" / "config.fish").exists())
+
+            self._run_install(
+                home,
+                shell="/bin/zsh",
+                extra_env={"ZDOTDIR": str(custom_zdotdir)},
+            )
+            self.assertTrue((custom_zdotdir / ".zshrc").is_file())
+            self.assertFalse((home / ".zshrc").exists())
+
     def test_respects_no_path_update_opt_out(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)
