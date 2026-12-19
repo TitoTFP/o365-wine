@@ -314,6 +314,19 @@ class TestInstallerAndLauncher(unittest.TestCase):
         ):
             self.assertFalse(_wait_for_powerpoint_main_window(fake_proc, {"DISPLAY": ":0"}, timeout=0.01))
 
+        # Native Wayland (winewayland.drv without winex11.drv) falls back to timed wait even when DISPLAY is set.
+        with (
+            mock.patch("o365_wine.launcher._powerpoint_pids", return_value={1234}),
+            mock.patch("o365_wine.launcher._uses_native_wayland", return_value=True),
+            mock.patch("o365_wine.launcher._has_powerpoint_x11_window") as x11_mock,
+            mock.patch("o365_wine.launcher.time.sleep"),
+        ):
+            self.assertTrue(
+                _wait_for_powerpoint_main_window(fake_proc, {"DISPLAY": ":0"}, prefix_path=Path("/tmp/prefix"), timeout=0.01)
+            )
+            x11_mock.assert_not_called()
+            self.assertIsNone(_has_powerpoint_window({"DISPLAY": ":0"}, pids={1234}))
+
         # When both X11 and wmctrl fail, fall back to timed wait and proceed.
         wmctrl_unsupported = mock.Mock(returncode=1, stdout="")
         with (

@@ -308,9 +308,23 @@ def _powerpoint_pids(prefix_path: Path) -> set[int]:
     return pids
 
 
+def _uses_native_wayland(pids: set[int]) -> bool:
+    """Return True if any POWERPNT.EXE process is using winewayland.drv without winex11.drv."""
+    for pid in pids:
+        try:
+            maps = Path(f"/proc/{pid}/maps").read_text(encoding="utf-8", errors="ignore").lower()
+        except OSError:
+            continue
+        if "winewayland.drv" in maps and "winex11.drv" not in maps:
+            return True
+    return False
+
+
 def _has_powerpoint_window(env: Dict[str, str], pids: Optional[set[int]] = None) -> Optional[bool]:
     """Return True if a visible PowerPoint main window is open (matching `pids` when given), False if none, or None if X11/wmctrl are unavailable."""
     if not (env.get("DISPLAY") or os.environ.get("DISPLAY")):
+        return None
+    if pids and _uses_native_wayland(pids):
         return None
     wmctrl = shutil.which("wmctrl")
     if wmctrl:
@@ -391,6 +405,12 @@ def _wait_for_powerpoint_main_window(
         if use_x11:
             pids = _powerpoint_pids(prefix_path) if prefix_path is not None else None
             if prefix_path is not None and not pids:
+                time.sleep(0.2)
+                continue
+            if pids and _uses_native_wayland(pids):
+                use_x11 = False
+                use_wmctrl = False
+                deadline = min(deadline, time.monotonic() + 5.0)
                 time.sleep(0.2)
                 continue
             found = _has_powerpoint_x11_window(env, pids=pids, visible_only=False)
