@@ -36,10 +36,15 @@ Stock Wine biasanya gagal saat menginstal atau menjalankan Microsoft 365 Click-t
 git clone https://github.com/TitoTFP/o365-wine.git
 cd o365-wine
 ./install.sh
-export PATH="$HOME/.local/bin:$PATH"
 ```
 
-> Pada Arch / CachyOS yang belum memasukkan `~/.local/bin` ke `PATH` secara bawaan, `./install.sh` akan menambahkannya ke konfigurasi shell (`~/.bashrc`, `~/.zshrc`, dan `~/.config/fish/config.fish`) untuk sesi baru. Jalankan `export PATH="$HOME/.local/bin:$PATH"` (atau `fish_add_path ~/.local/bin` di Fish) agar `o365-wine` langsung bisa dipakai di terminal yang sama.
+Atau langsung satu baris sekaligus memasang runner `wine-o365` dan Microsoft 365 di terminal yang sama:
+
+```bash
+git clone https://github.com/TitoTFP/o365-wine.git && cd o365-wine && ./install.sh && o365-wine runner install wine-o365 && o365-wine install
+```
+
+> Pada Arch / CachyOS yang belum memasukkan `~/.local/bin` ke `PATH` secara bawaan, `./install.sh` otomatis memasang launcher di `/usr/local/bin/o365-wine` agar `o365-wine` langsung bisa dipakai di terminal yang sama, sekaligus menambahkan `~/.local/bin` ke konfigurasi shell (`~/.bashrc`, `~/.zshrc`, dan `~/.config/fish/config.fish`) untuk sesi baru. Jika berjalan tanpa hak `sudo`, jalankan `export PATH="$HOME/.local/bin:$PATH"` (atau `fish_add_path ~/.local/bin` di Fish).
 >
 > Tidak memerlukan dependensi Python eksternal (hanya Python 3.9+ standard library).
 

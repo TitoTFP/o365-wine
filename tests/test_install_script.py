@@ -28,6 +28,7 @@ class TestInstallScript(unittest.TestCase):
             "PATH": base_path,
             "SHELL": shell,
             "XDG_DATA_HOME": str(home / ".local" / "share"),
+            "O365_WINE_NO_SYSTEM_LINK": "1",
         }
         if extra_env:
             env.update(extra_env)
@@ -134,6 +135,102 @@ class TestInstallScript(unittest.TestCase):
             cli = home / ".local" / "bin" / "o365-wine"
             self.assertTrue(cli.is_file())
             self.assertTrue(os.access(cli, os.X_OK))
+
+    def test_one_line_install_works_in_same_terminal_via_system_bin(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home = root / "home"
+            home.mkdir()
+            sys_bin = root / "sysbin"
+            sys_bin.mkdir()
+            env = {
+                "HOME": str(home),
+                "PATH": f"{sys_bin}:/usr/bin:/bin",
+                "SHELL": "/bin/bash",
+                "XDG_DATA_HOME": str(home / ".local" / "share"),
+                "O365_WINE_SYSTEM_BIN_DIR": str(sys_bin),
+            }
+            res = subprocess.run(
+                ["bash", "-c", f'"{INSTALL_SH}" && o365-wine --version'],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            launcher = sys_bin / "o365-wine"
+            self.assertTrue(launcher.is_file())
+            self.assertTrue(os.access(launcher, os.X_OK))
+            self.assertIn("Installed launcher at", res.stdout)
+            self.assertIn("o365-wine 0.", res.stdout)
+            self.assertNotIn("Run this in your current shell", res.stdout)
+
+    def test_uses_writable_home_path_dir_without_system_bin(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home = root / "home"
+            home_bin = home / "bin"
+            home_bin.mkdir(parents=True)
+            sys_bin = root / "sysbin"
+            sys_bin.mkdir()
+            env = {
+                "HOME": str(home),
+                "PATH": f"{home_bin}:{sys_bin}:/usr/bin:/bin",
+                "SHELL": "/bin/bash",
+                "XDG_DATA_HOME": str(home / ".local" / "share"),
+                "O365_WINE_SYSTEM_BIN_DIR": str(sys_bin),
+            }
+            subprocess.run(
+                ["bash", "-c", f'"{INSTALL_SH}" && o365-wine --version'],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            self.assertTrue((home_bin / "o365-wine").is_file())
+            self.assertFalse((sys_bin / "o365-wine").exists())
+
+    def test_does_not_clobber_unrelated_binary_in_system_bin(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home = root / "home"
+            home.mkdir()
+            sys_bin = root / "sysbin"
+            sys_bin.mkdir()
+            unrelated = sys_bin / "o365-wine"
+            unrelated.write_text("#!/bin/sh\necho custom\n", encoding="utf-8")
+            unrelated.chmod(0o755)
+            res = self._run_install(
+                home,
+                shell="/bin/bash",
+                extra_env={
+                    "PATH": f"{sys_bin}:/usr/bin:/bin",
+                    "O365_WINE_NO_SYSTEM_LINK": "0",
+                    "O365_WINE_SYSTEM_BIN_DIR": str(sys_bin),
+                },
+            )
+            self.assertIn("echo custom", unrelated.read_text(encoding="utf-8"))
+            self.assertIn("Run this in your current shell", res.stdout)
+
+    def test_reinstall_reuses_existing_managed_launcher(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home = root / "home"
+            home.mkdir()
+            sys_bin = root / "sysbin"
+            sys_bin.mkdir()
+            extra = {
+                "PATH": f"{sys_bin}:/usr/bin:/bin",
+                "O365_WINE_NO_SYSTEM_LINK": "0",
+                "O365_WINE_SYSTEM_BIN_DIR": str(sys_bin),
+            }
+            self._run_install(home, shell="/bin/bash", extra_env=extra)
+            # Lock sys_bin read-only; second run should still succeed without writing
+            sys_bin.chmod(0o555)
+            try:
+                res = self._run_install(home, shell="/bin/bash", extra_env=extra)
+                self.assertIn(f"Installed launcher at {sys_bin / 'o365-wine'}", res.stdout)
+            finally:
+                sys_bin.chmod(0o755)
 
 
 if __name__ == "__main__":
