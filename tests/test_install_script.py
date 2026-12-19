@@ -232,6 +232,47 @@ class TestInstallScript(unittest.TestCase):
             finally:
                 sys_bin.chmod(0o755)
 
+    def test_falls_back_to_doas_when_sudo_is_denied(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home = root / "home"
+            home.mkdir()
+            sys_bin = root / "sysbin"
+            sys_bin.mkdir()
+            fake_bin = root / "fakebin"
+            fake_bin.mkdir()
+
+            fake_sudo = fake_bin / "sudo"
+            fake_sudo.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+            fake_sudo.chmod(0o755)
+
+            fake_doas = fake_bin / "doas"
+            fake_doas.write_text(
+                "#!/bin/sh\n"
+                '[ "$1" = "-n" ] && shift\n'
+                'if [ "$1" = "true" ]; then exit 0; fi\n'
+                f'chmod 0755 "{sys_bin}"\n'
+                'exec "$@"\n',
+                encoding="utf-8",
+            )
+            fake_doas.chmod(0o755)
+
+            sys_bin.chmod(0o555)
+            try:
+                res = self._run_install(
+                    home,
+                    shell="/bin/bash",
+                    extra_env={
+                        "PATH": f"{fake_bin}:{sys_bin}:/usr/bin:/bin",
+                        "O365_WINE_NO_SYSTEM_LINK": "0",
+                        "O365_WINE_SYSTEM_BIN_DIR": str(sys_bin),
+                    },
+                )
+                self.assertTrue((sys_bin / "o365-wine").is_file())
+                self.assertIn(f"Installed launcher at {sys_bin / 'o365-wine'}", res.stdout)
+            finally:
+                sys_bin.chmod(0o755)
+
 
 if __name__ == "__main__":
     unittest.main()

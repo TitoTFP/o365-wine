@@ -127,36 +127,25 @@ EOF
         LAUNCHER_PATH="${target}"
         return 0
       fi
-    elif command -v sudo >/dev/null 2>&1; then
-      if sudo -n true 2>/dev/null; then
-        if sudo -n mkdir -p "${sys_bin_dir}" && sudo -n install -m 0755 "${tmp_wrapper}" "${target}"; then
-          rm -f "${tmp_wrapper}"
-          LAUNCHER_PATH="${target}"
-          return 0
+    else
+      local priv_cmd
+      for priv_cmd in sudo doas; do
+        command -v "${priv_cmd}" >/dev/null 2>&1 || continue
+        if "${priv_cmd}" -n true 2>/dev/null; then
+          if "${priv_cmd}" -n mkdir -p "${sys_bin_dir}" && "${priv_cmd}" -n install -m 0755 "${tmp_wrapper}" "${target}"; then
+            rm -f "${tmp_wrapper}"
+            LAUNCHER_PATH="${target}"
+            return 0
+          fi
+        elif _has_tty; then
+          echo "Installing launcher at ${target} so o365-wine works in this terminal (${priv_cmd} required)..."
+          if "${priv_cmd}" mkdir -p "${sys_bin_dir}" && "${priv_cmd}" install -m 0755 "${tmp_wrapper}" "${target}"; then
+            rm -f "${tmp_wrapper}"
+            LAUNCHER_PATH="${target}"
+            return 0
+          fi
         fi
-      elif _has_tty; then
-        echo "Installing launcher at ${target} so o365-wine works in this terminal (sudo required)..."
-        if sudo mkdir -p "${sys_bin_dir}" && sudo install -m 0755 "${tmp_wrapper}" "${target}"; then
-          rm -f "${tmp_wrapper}"
-          LAUNCHER_PATH="${target}"
-          return 0
-        fi
-      fi
-    elif command -v doas >/dev/null 2>&1; then
-      if doas -n true 2>/dev/null; then
-        if doas -n mkdir -p "${sys_bin_dir}" && doas -n install -m 0755 "${tmp_wrapper}" "${target}"; then
-          rm -f "${tmp_wrapper}"
-          LAUNCHER_PATH="${target}"
-          return 0
-        fi
-      elif _has_tty; then
-        echo "Installing launcher at ${target} so o365-wine works in this terminal (doas required)..."
-        if doas mkdir -p "${sys_bin_dir}" && doas install -m 0755 "${tmp_wrapper}" "${target}"; then
-          rm -f "${tmp_wrapper}"
-          LAUNCHER_PATH="${target}"
-          return 0
-        fi
-      fi
+      done
     fi
   fi
 
