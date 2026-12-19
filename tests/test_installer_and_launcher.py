@@ -185,9 +185,25 @@ class TestInstallerAndLauncher(unittest.TestCase):
                 rc = launch_app(cfg, runner, "powerpoint", files=[str(deck)])
                 self.assertEqual(rc, 0)
                 popen_mock.assert_called_once()
+                self.assertIn("/EMBEDDING", popen_mock.call_args.args[0])
                 self.assertNotIn("slides.pptx", " ".join(popen_mock.call_args.args[0]))
                 run_mock.assert_called_once()
                 self.assertTrue(any(a.endswith("slides.pptx") for a in run_mock.call_args.args[0]))
+
+            # If hidden /EMBEDDING instance never becomes ready, terminate it so no orphan lingers.
+            fake_stuck = mock.Mock()
+            fake_stuck.poll.return_value = None
+            fake_stuck.wait.return_value = -15
+            with (
+                mock.patch("o365_wine.launcher._powerpoint_pids", return_value=set()),
+                mock.patch("o365_wine.launcher._wait_for_powerpoint_main_window", return_value=False),
+                mock.patch("o365_wine.launcher.subprocess.Popen", return_value=fake_stuck),
+                mock.patch("o365_wine.launcher.subprocess.run") as run_mock,
+            ):
+                rc = launch_app(cfg, runner, "powerpoint", files=[str(deck)])
+                self.assertEqual(rc, -15)
+                fake_stuck.terminate.assert_called_once()
+                run_mock.assert_not_called()
 
             # When PowerPoint is already running with an open window, hand off directly via subprocess.run.
             with (
@@ -217,9 +233,14 @@ class TestInstallerAndLauncher(unittest.TestCase):
 
     def test_powerpoint_window_title_matching_and_teardown_wait(self) -> None:
         self.assertTrue(_is_powerpoint_main_window_title("0x0420000a  0 host PowerPoint"))
+        self.assertTrue(_is_powerpoint_main_window_title("0x0420000a  0 host PowerPoint (Unlicensed Product)"))
         self.assertTrue(_is_powerpoint_main_window_title("0x0420000a  0 host slides - PowerPoint"))
+        self.assertTrue(_is_powerpoint_main_window_title("0x0420000a  0 host slides - PowerPoint (Unlicensed Product)"))
+        self.assertTrue(_is_powerpoint_main_window_title("0x0420000a  0 host slides (v2) - PowerPoint"))
         self.assertFalse(_is_powerpoint_main_window_title("0x04400001  0 host Opening - PowerPoint"))
+        self.assertFalse(_is_powerpoint_main_window_title("0x04400001  0 host Opening - PowerPoint (Unlicensed Product)"))
         self.assertFalse(_is_powerpoint_main_window_title("0x04200005  0 host Microsoft PowerPoint"))
+        self.assertFalse(_is_powerpoint_main_window_title("0x04200006  0 host Sign in to set up Office"))
 
         # _has_powerpoint_window filters by prefix PIDs so another prefix's window does not bypass teardown.
         other_prefix_win = mock.Mock(returncode=0, stdout="0x0420000a  0 9999 host slides - PowerPoint\n")
@@ -229,6 +250,14 @@ class TestInstallerAndLauncher(unittest.TestCase):
         ):
             self.assertFalse(_has_powerpoint_window({"DISPLAY": ":0"}, pids={1234}))
             self.assertTrue(_has_powerpoint_window({"DISPLAY": ":0"}, pids={9999}))
+
+        # When wmctrl is absent, _has_powerpoint_window falls back to visible X11 window probing.
+        with (
+            mock.patch("o365_wine.launcher.shutil.which", return_value=None),
+            mock.patch("o365_wine.launcher._has_powerpoint_x11_window", return_value=False) as x11_mock,
+        ):
+            self.assertFalse(_has_powerpoint_window({"DISPLAY": ":0"}, pids={1234}))
+            x11_mock.assert_called_once_with({"DISPLAY": ":0"}, pids={1234}, visible_only=True)
 
         # Active window returns True immediately without sleeping.
         with (
@@ -265,16 +294,43 @@ class TestInstallerAndLauncher(unittest.TestCase):
             stdout="0x01 0 host Opening - PowerPoint\n0x02 0 host Microsoft PowerPoint\n",
         )
 
+        # Hidden /EMBEDDING window found via X11 returns True.
         with (
+            mock.patch("o365_wine.launcher._powerpoint_pids", return_value={1234}),
+            mock.patch("o365_wine.launcher._has_powerpoint_x11_window", return_value=True) as x11_mock,
+            mock.patch("o365_wine.launcher.time.sleep"),
+        ):
+            self.assertTrue(
+                _wait_for_powerpoint_main_window(fake_proc, {"DISPLAY": ":0"}, prefix_path=Path("/tmp/prefix"), timeout=0.1)
+            )
+            x11_mock.assert_called_once_with({"DISPLAY": ":0"}, pids={1234}, visible_only=False)
+
+        # When X11 is unavailable and wmctrl sees only splash/modal, timeout returns False.
+        with (
+            mock.patch("o365_wine.launcher._has_powerpoint_x11_window", return_value=None),
             mock.patch("o365_wine.launcher.shutil.which", return_value="/usr/bin/wmctrl"),
             mock.patch("o365_wine.launcher.subprocess.run", return_value=splash_and_modal),
             mock.patch("o365_wine.launcher.time.sleep"),
         ):
             self.assertFalse(_wait_for_powerpoint_main_window(fake_proc, {"DISPLAY": ":0"}, timeout=0.01))
 
-        # When wmctrl fails (e.g. WM without EWMH client list), fall back to timed wait and proceed.
+        # Native Wayland (winewayland.drv without winex11.drv) falls back to timed wait even when DISPLAY is set.
+        with (
+            mock.patch("o365_wine.launcher._powerpoint_pids", return_value={1234}),
+            mock.patch("o365_wine.launcher._uses_native_wayland", return_value=True),
+            mock.patch("o365_wine.launcher._has_powerpoint_x11_window") as x11_mock,
+            mock.patch("o365_wine.launcher.time.sleep"),
+        ):
+            self.assertTrue(
+                _wait_for_powerpoint_main_window(fake_proc, {"DISPLAY": ":0"}, prefix_path=Path("/tmp/prefix"), timeout=0.01)
+            )
+            x11_mock.assert_not_called()
+            self.assertIsNone(_has_powerpoint_window({"DISPLAY": ":0"}, pids={1234}))
+
+        # When both X11 and wmctrl fail, fall back to timed wait and proceed.
         wmctrl_unsupported = mock.Mock(returncode=1, stdout="")
         with (
+            mock.patch("o365_wine.launcher._has_powerpoint_x11_window", return_value=None),
             mock.patch("o365_wine.launcher.shutil.which", return_value="/usr/bin/wmctrl"),
             mock.patch("o365_wine.launcher.subprocess.run", return_value=wmctrl_unsupported),
             mock.patch("o365_wine.launcher.time.sleep"),
