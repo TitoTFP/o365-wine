@@ -169,29 +169,44 @@ def _has_powerpoint_x11_window(
         atom_net_name = x11.XInternAtom(dpy, b"_NET_WM_NAME", 1)
         atom_utf8 = x11.XInternAtom(dpy, b"UTF8_STRING", 1)
 
-        root_ret = ctypes.c_ulong()
-        parent_ret = ctypes.c_ulong()
-        children = ctypes.POINTER(ctypes.c_ulong)()
-        nchildren = ctypes.c_uint()
-        if not x11.XQueryTree(
-            dpy,
-            root,
-            ctypes.byref(root_ret),
-            ctypes.byref(parent_ret),
-            ctypes.byref(children),
-            ctypes.byref(nchildren),
-        ):
-            return None
+        stack: List[int] = [int(root)]
+        visited: set[int] = {int(root)}
+        while stack:
+            parent = stack.pop()
+            root_ret = ctypes.c_ulong()
+            parent_ret = ctypes.c_ulong()
+            children = ctypes.POINTER(ctypes.c_ulong)()
+            nchildren = ctypes.c_uint()
+            if not x11.XQueryTree(
+                dpy,
+                parent,
+                ctypes.byref(root_ret),
+                ctypes.byref(parent_ret),
+                ctypes.byref(children),
+                ctypes.byref(nchildren),
+            ):
+                if parent == int(root):
+                    return None
+                continue
+            try:
+                child_ids = [int(children[i]) for i in range(nchildren.value)]
+            finally:
+                if children:
+                    x11.XFree(children)
 
-        try:
-            for i in range(nchildren.value):
-                win = children[i]
+            for win in child_ids:
+                if win in visited:
+                    continue
+                visited.add(win)
                 if visible_only:
                     attrs = _XWindowAttributes()
                     if not x11.XGetWindowAttributes(dpy, win, ctypes.byref(attrs)):
                         continue
                     if attrs.map_state != _X11_IS_VIEWABLE:
                         continue
+
+                # Descend into child windows (including reparenting WM frames) before PID filtering.
+                stack.append(win)
 
                 if pids is not None:
                     win_pid: Optional[int] = None
@@ -265,10 +280,7 @@ def _has_powerpoint_x11_window(
 
                 if _is_powerpoint_window_title(title):
                     return True
-            return False
-        finally:
-            if children:
-                x11.XFree(children)
+        return False
     finally:
         x11.XSetErrorHandler(prev_handler)
         x11.XCloseDisplay(dpy)
