@@ -1,0 +1,539 @@
+diff --git a/dlls/uiautomationcore/uia_ids.c b/dlls/uiautomationcore/uia_ids.c
+index 434494a..3f315ee 100644
+--- a/dlls/uiautomationcore/uia_ids.c
++++ b/dlls/uiautomationcore/uia_ids.c
+@@ -317,24 +317,88 @@ static const int prop_id_idx[] = {
+ 
+ #define PROP_ID_MIN 30000
+ #define PROP_ID_MAX (PROP_ID_MIN + ARRAY_SIZE(default_uia_properties))
++#define CUSTOM_PROP_ID_MIN 35000
++
++struct uia_custom_prop
++{
++    struct list entry;
++    GUID guid;
++    struct uia_prop_info info;
++};
++
++struct uia_custom_event
++{
++    struct list entry;
++    GUID guid;
++    struct uia_event_info info;
++};
++
++struct uia_custom_pattern
++{
++    struct list entry;
++    GUID guid;
++    GUID provider_iid;
++    struct uia_pattern_info info;
++    PROPERTYID available_prop_id;
++};
++
++static CRITICAL_SECTION custom_ids_cs;
++static CRITICAL_SECTION_DEBUG custom_ids_cs_debug =
++{
++    0, 0, &custom_ids_cs,
++    { &custom_ids_cs_debug.ProcessLocksList, &custom_ids_cs_debug.ProcessLocksList },
++      0, 0, { (DWORD_PTR)(__FILE__ ": custom_ids_cs") }
++};
++static CRITICAL_SECTION custom_ids_cs = { &custom_ids_cs_debug, -1, 0, 0, 0, 0 };
++
++static struct list custom_props = LIST_INIT(custom_props);
++static PROPERTYID next_custom_prop_id = CUSTOM_PROP_ID_MIN;
+ 
+ static const struct uia_prop_info *uia_prop_info_from_guid(const GUID *guid)
+ {
++    struct uia_custom_prop *custom;
+     struct uia_prop_info *prop;
+ 
+     if ((prop = bsearch(guid, default_uia_properties, ARRAY_SIZE(default_uia_properties), sizeof(*prop),
+             uia_property_guid_compare)))
+         return prop;
+ 
++    EnterCriticalSection(&custom_ids_cs);
++    LIST_FOR_EACH_ENTRY(custom, &custom_props, struct uia_custom_prop, entry)
++    {
++        if (!IsEqualGUID(&custom->guid, &GUID_NULL) && IsEqualGUID(&custom->guid, guid))
++        {
++            LeaveCriticalSection(&custom_ids_cs);
++            return &custom->info;
++        }
++    }
++    LeaveCriticalSection(&custom_ids_cs);
++
+     return NULL;
+ }
+ 
+ const struct uia_prop_info *uia_prop_info_from_id(PROPERTYID prop_id)
+ {
+-    if ((prop_id < PROP_ID_MIN) || (prop_id >= PROP_ID_MAX))
+-        return NULL;
++    struct uia_custom_prop *custom;
++
++    if ((prop_id >= PROP_ID_MIN) && (prop_id < PROP_ID_MAX))
++        return &default_uia_properties[prop_id_idx[prop_id - PROP_ID_MIN]];
++
++    if (prop_id >= CUSTOM_PROP_ID_MIN)
++    {
++        EnterCriticalSection(&custom_ids_cs);
++        LIST_FOR_EACH_ENTRY(custom, &custom_props, struct uia_custom_prop, entry)
++        {
++            if (custom->info.prop_id == prop_id)
++            {
++                LeaveCriticalSection(&custom_ids_cs);
++                return &custom->info;
++            }
++        }
++        LeaveCriticalSection(&custom_ids_cs);
++    }
+ 
+-    return &default_uia_properties[prop_id_idx[prop_id - PROP_ID_MIN]];
++    return NULL;
+ }
+ 
+ /* Sorted by GUID. */
+@@ -423,24 +487,56 @@ static const int event_id_idx[] = {
+ 
+ #define EVENT_ID_MIN 20000
+ #define EVENT_ID_MAX (EVENT_ID_MIN + ARRAY_SIZE(default_uia_events))
++#define CUSTOM_EVENT_ID_MIN 25000
++
++static struct list custom_events = LIST_INIT(custom_events);
++static EVENTID next_custom_event_id = CUSTOM_EVENT_ID_MIN;
+ 
+ static const struct uia_event_info *uia_event_info_from_guid(const GUID *guid)
+ {
++    struct uia_custom_event *custom;
+     struct uia_event_info *event;
+ 
+     if ((event = bsearch(guid, default_uia_events, ARRAY_SIZE(default_uia_events), sizeof(*event),
+             uia_event_guid_compare)))
+         return event;
+ 
++    EnterCriticalSection(&custom_ids_cs);
++    LIST_FOR_EACH_ENTRY(custom, &custom_events, struct uia_custom_event, entry)
++    {
++        if (IsEqualGUID(&custom->guid, guid))
++        {
++            LeaveCriticalSection(&custom_ids_cs);
++            return &custom->info;
++        }
++    }
++    LeaveCriticalSection(&custom_ids_cs);
++
+     return NULL;
+ }
+ 
+ const struct uia_event_info *uia_event_info_from_id(EVENTID event_id)
+ {
+-    if ((event_id < EVENT_ID_MIN) || (event_id >= EVENT_ID_MAX))
+-        return NULL;
++    struct uia_custom_event *custom;
++
++    if ((event_id >= EVENT_ID_MIN) && (event_id < EVENT_ID_MAX))
++        return &default_uia_events[event_id_idx[event_id - EVENT_ID_MIN]];
++
++    if (event_id >= CUSTOM_EVENT_ID_MIN)
++    {
++        EnterCriticalSection(&custom_ids_cs);
++        LIST_FOR_EACH_ENTRY(custom, &custom_events, struct uia_custom_event, entry)
++        {
++            if (custom->info.event_id == event_id)
++            {
++                LeaveCriticalSection(&custom_ids_cs);
++                return &custom->info;
++            }
++        }
++        LeaveCriticalSection(&custom_ids_cs);
++    }
+ 
+-    return &default_uia_events[event_id_idx[event_id - EVENT_ID_MIN]];
++    return NULL;
+ }
+ 
+ /* Sorted by GUID. */
+@@ -525,24 +621,235 @@ static const int pattern_id_idx[] = {
+ 
+ #define PATTERN_ID_MIN 10000
+ #define PATTERN_ID_MAX (PATTERN_ID_MIN + ARRAY_SIZE(default_uia_patterns))
++#define CUSTOM_PATTERN_ID_MIN 15000
++
++static struct list custom_patterns = LIST_INIT(custom_patterns);
++static PATTERNID next_custom_pattern_id = CUSTOM_PATTERN_ID_MIN;
+ 
+ static const struct uia_pattern_info *uia_pattern_info_from_guid(const GUID *guid)
+ {
++    struct uia_custom_pattern *custom;
+     struct uia_pattern_info *pattern;
+ 
+     if ((pattern = bsearch(guid, default_uia_patterns, ARRAY_SIZE(default_uia_patterns), sizeof(*pattern),
+             uia_pattern_guid_compare)))
+         return pattern;
+ 
++    EnterCriticalSection(&custom_ids_cs);
++    LIST_FOR_EACH_ENTRY(custom, &custom_patterns, struct uia_custom_pattern, entry)
++    {
++        if (IsEqualGUID(&custom->guid, guid))
++        {
++            LeaveCriticalSection(&custom_ids_cs);
++            return &custom->info;
++        }
++    }
++    LeaveCriticalSection(&custom_ids_cs);
++
+     return NULL;
+ }
+ 
+ const struct uia_pattern_info *uia_pattern_info_from_id(PATTERNID pattern_id)
+ {
+-    if ((pattern_id < PATTERN_ID_MIN) || (pattern_id >= PATTERN_ID_MAX))
+-        return NULL;
++    struct uia_custom_pattern *custom;
++
++    if ((pattern_id >= PATTERN_ID_MIN) && (pattern_id < PATTERN_ID_MAX))
++        return &default_uia_patterns[pattern_id_idx[pattern_id - PATTERN_ID_MIN]];
++
++    if (pattern_id >= CUSTOM_PATTERN_ID_MIN)
++    {
++        EnterCriticalSection(&custom_ids_cs);
++        LIST_FOR_EACH_ENTRY(custom, &custom_patterns, struct uia_custom_pattern, entry)
++        {
++            if (custom->info.pattern_id == pattern_id)
++            {
++                LeaveCriticalSection(&custom_ids_cs);
++                return &custom->info;
++            }
++        }
++        LeaveCriticalSection(&custom_ids_cs);
++    }
++
++    return NULL;
++}
++
++HRESULT uia_register_property(const struct UIAutomationPropertyInfo *property, PROPERTYID *prop_id)
++{
++    const struct uia_prop_info *existing;
++    struct uia_custom_prop *custom;
++
++    if (!property || !prop_id)
++        return E_POINTER;
++
++    if (IsEqualGUID(&property->guid, &GUID_NULL))
++        return E_INVALIDARG;
++
++    if ((existing = bsearch(&property->guid, default_uia_properties, ARRAY_SIZE(default_uia_properties),
++            sizeof(*existing), uia_property_guid_compare)))
++    {
++        *prop_id = existing->prop_id;
++        return S_OK;
++    }
++
++    EnterCriticalSection(&custom_ids_cs);
++    LIST_FOR_EACH_ENTRY(custom, &custom_props, struct uia_custom_prop, entry)
++    {
++        if (!IsEqualGUID(&custom->guid, &GUID_NULL) && IsEqualGUID(&custom->guid, &property->guid))
++        {
++            *prop_id = custom->info.prop_id;
++            LeaveCriticalSection(&custom_ids_cs);
++            return S_OK;
++        }
++    }
++
++    custom = calloc(1, sizeof(*custom));
++    if (!custom)
++    {
++        LeaveCriticalSection(&custom_ids_cs);
++        return E_OUTOFMEMORY;
++    }
++
++    custom->guid = property->guid;
++    custom->info.guid = &custom->guid;
++    custom->info.prop_id = next_custom_prop_id++;
++    custom->info.prop_type = PROP_TYPE_ELEM_PROP;
++    custom->info.type = property->type;
++    list_add_tail(&custom_props, &custom->entry);
++
++    *prop_id = custom->info.prop_id;
++    LeaveCriticalSection(&custom_ids_cs);
++
++    TRACE("Registered custom property %s (%s) -> %d\n", debugstr_guid(&property->guid),
++            debugstr_w(property->pProgrammaticName), *prop_id);
++    return S_OK;
++}
++
++HRESULT uia_register_event(const struct UIAutomationEventInfo *event, EVENTID *event_id)
++{
++    const struct uia_event_info *existing;
++    struct uia_custom_event *custom;
++
++    if (!event || !event_id)
++        return E_POINTER;
++
++    if (IsEqualGUID(&event->guid, &GUID_NULL))
++        return E_INVALIDARG;
++
++    if ((existing = bsearch(&event->guid, default_uia_events, ARRAY_SIZE(default_uia_events),
++            sizeof(*existing), uia_event_guid_compare)))
++    {
++        *event_id = existing->event_id;
++        return S_OK;
++    }
++
++    EnterCriticalSection(&custom_ids_cs);
++    LIST_FOR_EACH_ENTRY(custom, &custom_events, struct uia_custom_event, entry)
++    {
++        if (IsEqualGUID(&custom->guid, &event->guid))
++        {
++            *event_id = custom->info.event_id;
++            LeaveCriticalSection(&custom_ids_cs);
++            return S_OK;
++        }
++    }
++
++    custom = calloc(1, sizeof(*custom));
++    if (!custom)
++    {
++        LeaveCriticalSection(&custom_ids_cs);
++        return E_OUTOFMEMORY;
++    }
++
++    custom->guid = event->guid;
++    custom->info.guid = &custom->guid;
++    custom->info.event_id = next_custom_event_id++;
++    custom->info.event_arg_type = EventArgsType_Simple;
++    list_add_tail(&custom_events, &custom->entry);
++
++    *event_id = custom->info.event_id;
++    LeaveCriticalSection(&custom_ids_cs);
++
++    TRACE("Registered custom event %s (%s) -> %d\n", debugstr_guid(&event->guid),
++            debugstr_w(event->pProgrammaticName), *event_id);
++    return S_OK;
++}
++
++HRESULT uia_register_pattern(const struct UIAutomationPatternInfo *pattern, PATTERNID *pattern_id,
++        PROPERTYID *available_prop_id, UINT prop_count, PROPERTYID *prop_ids, UINT event_count,
++        EVENTID *event_ids)
++{
++    struct uia_custom_pattern *custom = NULL, *iter;
++    struct uia_custom_prop *avail_prop;
++    HRESULT hr;
++    UINT i;
++
++    if (!pattern || !pattern_id || !available_prop_id)
++        return E_POINTER;
++
++    if (IsEqualGUID(&pattern->guid, &GUID_NULL))
++        return E_INVALIDARG;
++
++    if (prop_count != pattern->cProperties || event_count != pattern->cEvents)
++        return E_INVALIDARG;
++
++    if ((prop_count && (!pattern->pProperties || !prop_ids)) ||
++        (event_count && (!pattern->pEvents || !event_ids)))
++        return E_POINTER;
++
++    EnterCriticalSection(&custom_ids_cs);
++    LIST_FOR_EACH_ENTRY(iter, &custom_patterns, struct uia_custom_pattern, entry)
++    {
++        if (IsEqualGUID(&iter->guid, &pattern->guid))
++        {
++            custom = iter;
++            break;
++        }
++    }
++
++    if (!custom)
++    {
++        custom = calloc(1, sizeof(*custom));
++        avail_prop = calloc(1, sizeof(*avail_prop));
++        if (!custom || !avail_prop)
++        {
++            free(custom);
++            free(avail_prop);
++            LeaveCriticalSection(&custom_ids_cs);
++            return E_OUTOFMEMORY;
++        }
++
++        avail_prop->info.guid = &avail_prop->guid;
++        avail_prop->info.prop_id = next_custom_prop_id++;
++        avail_prop->info.prop_type = PROP_TYPE_ELEM_PROP;
++        avail_prop->info.type = UIAutomationType_Bool;
++        list_add_tail(&custom_props, &avail_prop->entry);
++
++        custom->guid = pattern->guid;
++        custom->provider_iid = pattern->providerInterfaceId;
++        custom->info.guid = &custom->guid;
++        custom->info.pattern_id = next_custom_pattern_id++;
++        custom->info.pattern_iid = &custom->provider_iid;
++        custom->available_prop_id = avail_prop->info.prop_id;
++        list_add_tail(&custom_patterns, &custom->entry);
++    }
++
++    *pattern_id = custom->info.pattern_id;
++    *available_prop_id = custom->available_prop_id;
++    LeaveCriticalSection(&custom_ids_cs);
++
++    for (i = 0; i < prop_count; i++)
++    {
++        if (FAILED(hr = uia_register_property(&pattern->pProperties[i], &prop_ids[i])))
++            return hr;
++    }
++
++    for (i = 0; i < event_count; i++)
++    {
++        if (FAILED(hr = uia_register_event(&pattern->pEvents[i], &event_ids[i])))
++            return hr;
++    }
+ 
+-    return &default_uia_patterns[pattern_id_idx[pattern_id - PATTERN_ID_MIN]];
++    return S_OK;
+ }
+ 
+ /* Sorted by GUID. */
+diff --git a/dlls/uiautomationcore/uia_main.c b/dlls/uiautomationcore/uia_main.c
+index 8c7a72b..350bdc6 100644
+--- a/dlls/uiautomationcore/uia_main.c
++++ b/dlls/uiautomationcore/uia_main.c
+@@ -451,6 +451,104 @@ static ULONG WINAPI uia_cf_Release(IClassFactory *iface)
+     return ref;
+ }
+ 
++struct uia_registrar
++{
++    IUIAutomationRegistrar IUIAutomationRegistrar_iface;
++    LONG ref;
++};
++
++static inline struct uia_registrar *impl_from_IUIAutomationRegistrar(IUIAutomationRegistrar *iface)
++{
++    return CONTAINING_RECORD(iface, struct uia_registrar, IUIAutomationRegistrar_iface);
++}
++
++static HRESULT WINAPI uia_registrar_QueryInterface(IUIAutomationRegistrar *iface, REFIID riid, void **ppv)
++{
++    TRACE("(%p, %s, %p)\n", iface, debugstr_guid(riid), ppv);
++
++    if (!ppv)
++        return E_POINTER;
++
++    *ppv = NULL;
++    if (IsEqualIID(riid, &IID_IUIAutomationRegistrar) || IsEqualIID(riid, &IID_IUnknown))
++        *ppv = iface;
++    else
++        return E_NOINTERFACE;
++
++    IUIAutomationRegistrar_AddRef(iface);
++    return S_OK;
++}
++
++static ULONG WINAPI uia_registrar_AddRef(IUIAutomationRegistrar *iface)
++{
++    struct uia_registrar *registrar = impl_from_IUIAutomationRegistrar(iface);
++    ULONG ref = InterlockedIncrement(&registrar->ref);
++
++    TRACE("(%p) refcount %ld\n", registrar, ref);
++    return ref;
++}
++
++static ULONG WINAPI uia_registrar_Release(IUIAutomationRegistrar *iface)
++{
++    struct uia_registrar *registrar = impl_from_IUIAutomationRegistrar(iface);
++    ULONG ref = InterlockedDecrement(&registrar->ref);
++
++    TRACE("(%p) refcount %ld\n", registrar, ref);
++    if (!ref)
++        free(registrar);
++    return ref;
++}
++
++static HRESULT WINAPI uia_registrar_RegisterProperty(IUIAutomationRegistrar *iface,
++        const struct UIAutomationPropertyInfo *property, PROPERTYID *propertyId)
++{
++    TRACE("(%p, %p, %p)\n", iface, property, propertyId);
++    return uia_register_property(property, propertyId);
++}
++
++static HRESULT WINAPI uia_registrar_RegisterEvent(IUIAutomationRegistrar *iface,
++        const struct UIAutomationEventInfo *event, EVENTID *eventId)
++{
++    TRACE("(%p, %p, %p)\n", iface, event, eventId);
++    return uia_register_event(event, eventId);
++}
++
++static HRESULT WINAPI uia_registrar_RegisterPattern(IUIAutomationRegistrar *iface,
++        const struct UIAutomationPatternInfo *pattern, PATTERNID *pPatternId,
++        PROPERTYID *pPatternAvailablePropertyId, UINT propertyIdCount, PROPERTYID *pPropertyIds,
++        UINT eventIdCount, EVENTID *pEventIds)
++{
++    TRACE("(%p, %p, %p, %p, %u, %p, %u, %p)\n", iface, pattern, pPatternId,
++            pPatternAvailablePropertyId, propertyIdCount, pPropertyIds, eventIdCount, pEventIds);
++    return uia_register_pattern(pattern, pPatternId, pPatternAvailablePropertyId,
++            propertyIdCount, pPropertyIds, eventIdCount, pEventIds);
++}
++
++static const IUIAutomationRegistrarVtbl uia_registrar_Vtbl =
++{
++    uia_registrar_QueryInterface,
++    uia_registrar_AddRef,
++    uia_registrar_Release,
++    uia_registrar_RegisterProperty,
++    uia_registrar_RegisterEvent,
++    uia_registrar_RegisterPattern,
++};
++
++static HRESULT create_uia_registrar(IUnknown **iface)
++{
++    struct uia_registrar *registrar = calloc(1, sizeof(*registrar));
++
++    *iface = NULL;
++    if (!registrar)
++        return E_OUTOFMEMORY;
++
++    registrar->IUIAutomationRegistrar_iface.lpVtbl = &uia_registrar_Vtbl;
++    registrar->ref = 1;
++
++    *iface = (IUnknown *)&registrar->IUIAutomationRegistrar_iface;
++    return S_OK;
++}
++
+ static HRESULT WINAPI uia_cf_CreateInstance(IClassFactory *iface, IUnknown *pouter, REFIID riid, void **ppv)
+ {
+     struct uia_cf *cf = impl_from_IClassFactory(iface);
+@@ -467,6 +565,8 @@ static HRESULT WINAPI uia_cf_CreateInstance(IClassFactory *iface, IUnknown *pout
+         hr = create_uia_iface(&obj, FALSE);
+     else if (IsEqualGUID(cf->clsid, &CLSID_CUIAutomation8))
+         hr = create_uia_iface(&obj, TRUE);
++    else if (IsEqualGUID(cf->clsid, &CLSID_CUIAutomationRegistrar))
++        hr = create_uia_registrar(&obj);
+     else
+         return E_NOINTERFACE;
+ 
+@@ -520,7 +620,8 @@ HRESULT WINAPI DllGetClassObject(REFCLSID clsid, REFIID riid, void **ppv)
+ {
+     TRACE("(%s, %s, %p)\n", debugstr_guid(clsid), debugstr_guid(riid), ppv);
+ 
+-    if (IsEqualGUID(clsid, &CLSID_CUIAutomation) || IsEqualGUID(clsid, &CLSID_CUIAutomation8))
++    if (IsEqualGUID(clsid, &CLSID_CUIAutomation) || IsEqualGUID(clsid, &CLSID_CUIAutomation8) ||
++            IsEqualGUID(clsid, &CLSID_CUIAutomationRegistrar))
+         return create_uia_cf(clsid, riid, ppv);
+ 
+     return CLASS_E_CLASSNOTAVAILABLE;
+diff --git a/dlls/uiautomationcore/uia_private.h b/dlls/uiautomationcore/uia_private.h
+index 9a24be1..3fca68f 100644
+--- a/dlls/uiautomationcore/uia_private.h
++++ b/dlls/uiautomationcore/uia_private.h
+@@ -260,6 +260,11 @@ const struct uia_prop_info *uia_prop_info_from_id(PROPERTYID prop_id);
+ const struct uia_event_info *uia_event_info_from_id(EVENTID event_id);
+ const struct uia_pattern_info *uia_pattern_info_from_id(PATTERNID pattern_id);
+ const struct uia_control_type_info *uia_control_type_info_from_id(CONTROLTYPEID control_type_id);
++HRESULT uia_register_property(const struct UIAutomationPropertyInfo *property, PROPERTYID *prop_id);
++HRESULT uia_register_event(const struct UIAutomationEventInfo *event, EVENTID *event_id);
++HRESULT uia_register_pattern(const struct UIAutomationPatternInfo *pattern, PATTERNID *pattern_id,
++        PROPERTYID *available_prop_id, UINT prop_count, PROPERTYID *prop_ids, UINT event_count,
++        EVENTID *event_ids);
+ 
+ /* uia_provider.c */
+ HRESULT create_base_hwnd_provider(HWND hwnd, IRawElementProviderSimple **elprov);
